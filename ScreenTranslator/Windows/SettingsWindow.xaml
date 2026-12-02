@@ -412,6 +412,55 @@
         </ScrollViewer>
       </TabItem>
 
+      <TabItem Header="{DynamicResource Lookup_Title}">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="16">
+          <StackPanel>
+            <Border Style="{StaticResource CardBorder}">
+              <StackPanel>
+                <TextBlock Style="{StaticResource SectionHeader}" Text="{DynamicResource Lookup_Config_Provider}" />
+                <TextBlock Style="{StaticResource FieldLabel}" Text="{DynamicResource Lookup_Config_Endpoint}" />
+                <TextBox x:Name="LookupEndpointText" Margin="0,4,0,10" />
+                <TextBlock Style="{StaticResource FieldLabel}" Text="{DynamicResource Lookup_Config_Model}" />
+                <TextBox x:Name="LookupModelText" Margin="0,4,0,10" />
+                <TextBlock Style="{StaticResource FieldLabel}" Text="API Key" />
+                <PasswordBox x:Name="LookupKeyPassword" Margin="0,4,0,6" Padding="6" />
+                <TextBlock Style="{StaticResource FieldLabel}" Text="{DynamicResource Lookup_Config_KeyHint}"
+                           TextWrapping="Wrap" Margin="0,0,0,7" />
+                <CheckBox x:Name="ClearLookupKey" Content="{DynamicResource Lookup_Config_ClearKey}"
+                          Visibility="Collapsed" />
+              </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardBorder}">
+              <StackPanel>
+                <TextBlock Style="{StaticResource SectionHeader}" Text="{DynamicResource Settings_Section_Hotkeys}" />
+                <TextBlock Style="{StaticResource FieldLabel}" Text="{DynamicResource Lookup_Config_Hotkey}" />
+                <TextBox x:Name="LookupHotkeyText" Margin="0,4,0,10" IsReadOnly="True"
+                         IsReadOnlyCaretVisible="False" Cursor="Hand" ToolTip="{DynamicResource Settings_HotkeyTip}" />
+                <TextBlock Style="{StaticResource FieldLabel}" Text="{DynamicResource Lookup_Config_VoiceHotkey}" />
+                <TextBox x:Name="LookupVoiceHotkeyText" Margin="0,4,0,0" IsReadOnly="True"
+                         IsReadOnlyCaretVisible="False" Cursor="Hand" ToolTip="{DynamicResource Settings_HotkeyTip}" />
+              </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardBorder}">
+              <StackPanel>
+                <TextBlock Style="{StaticResource SectionHeader}" Text="{DynamicResource Lookup_Config_Bubble}" />
+                <TextBlock Style="{StaticResource FieldLabel}" Text="{DynamicResource Lookup_Config_FontSize}" />
+                <Slider x:Name="LookupFontSize" Minimum="11" Maximum="24" TickFrequency="1" IsSnapToTickEnabled="True"
+                        AutoToolTipPlacement="TopLeft" Margin="0,4,0,10" />
+                <TextBlock Style="{StaticResource FieldLabel}" Text="{DynamicResource Lookup_Config_Padding}" />
+                <Slider x:Name="LookupPadding" Minimum="4" Maximum="24" TickFrequency="1" IsSnapToTickEnabled="True"
+                        AutoToolTipPlacement="TopLeft" Margin="0,4,0,10" />
+                <TextBlock Style="{StaticResource FieldLabel}" Text="{DynamicResource Lookup_Config_Width}" />
+                <Slider x:Name="LookupWidth" Minimum="200" Maximum="640" TickFrequency="10" IsSnapToTickEnabled="True"
+                        AutoToolTipPlacement="TopLeft" Margin="0,4,0,0" />
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
       <TabItem Header="{DynamicResource Settings_Tab_BubbleStyle}">
         <Grid>
           <Grid.RowDefinitions>

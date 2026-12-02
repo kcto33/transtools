@@ -27,6 +27,15 @@ Bubble actions:
 
 Note: Selection is clamped to the monitor where you start the drag.
 
+## Lookup Anything
+
+1. Enter your Qwen API key under **Settings → Lookup Anything**, or set **DASHSCOPE_API_KEY**. Use the OpenAI-compatible endpoint for your own region or workspace. The default vision model is **qwen3.8-flash** and speech is transcribed with **qwen3-asr-flash**.
+2. Highlight text and press **Ctrl+Alt+Q**. With no text selected, the same shortcut lets you drag around a part of the screen. The tray menu opens the screenshot selection directly.
+3. Hold **Shift** while dragging multiple regions. Release Shift or press Enter to submit them together. Move the mouse over an existing result and choose **Add selection** to include more text or a fresh screenshot.
+4. Click the short answer to expand available details and sources. Hold **Ctrl+Alt+M** to ask a follow-up and release the shortcut to submit. You can also start and stop recording with the bubble's microphone button.
+
+Change the shortcuts, font size, padding, and maximum width in Lookup Anything settings. A lookup keeps its selections and responses for the active session. After three consecutive requests for the same conversion currency, the app remembers it as your default.
+
 ## Paste History (Clipboard Picker)
 1) Press `Ctrl+Shift+V` or choose "Paste history" from the tray menu.
 2) A small picker appears near the cursor with recent text entries.

@@ -2,6 +2,7 @@
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Reflection;
+using System.Security.Cryptography;
 using ScreenTranslator.Models;
 using ScreenTranslator.Services;
 using WpfColor = System.Windows.Media.Color;
@@ -11,6 +12,7 @@ using WpfFontFamily = System.Windows.Media.FontFamily;
 using WpfColorConverter = System.Windows.Media.ColorConverter;
 using WinFormsColorDialog = System.Windows.Forms.ColorDialog;
 using WinFormsDialogResult = System.Windows.Forms.DialogResult;
+using WpfTextBox = System.Windows.Controls.TextBox;
 
 namespace ScreenTranslator.Windows;
 
@@ -23,6 +25,8 @@ public partial class SettingsWindow : Window
   private readonly Func<string, string?>? _applyPasteHistoryHotkey;
   private readonly Func<string, string?>? _applyScreenshotHotkey;
   private readonly Func<string, string?>? _applyFloatingNoteHotkey;
+  private readonly Func<string, string?>? _applyLookupHotkey;
+  private readonly Func<string, string?>? _applyLookupVoiceHotkey;
   private readonly Action<int>? _updateClipboardHistoryMaxItems;
   private readonly Action? _suspendHotkeys;
   private readonly Action? _resumeHotkeys;
@@ -93,7 +97,9 @@ public partial class SettingsWindow : Window
     Func<string, string?>? applyFloatingNoteHotkey = null,
     Action<int>? updateClipboardHistoryMaxItems = null,
     Action? suspendHotkeys = null,
-    Action? resumeHotkeys = null)
+    Action? resumeHotkeys = null,
+    Func<string, string?>? applyLookupHotkey = null,
+    Func<string, string?>? applyLookupVoiceHotkey = null)
   {
     InitializeComponent();
     TrySetWindowIcon();
@@ -102,6 +108,8 @@ public partial class SettingsWindow : Window
     _applyPasteHistoryHotkey = applyPasteHistoryHotkey;
     _applyScreenshotHotkey = applyScreenshotHotkey;
     _applyFloatingNoteHotkey = applyFloatingNoteHotkey;
+    _applyLookupHotkey = applyLookupHotkey;
+    _applyLookupVoiceHotkey = applyLookupVoiceHotkey;
     _updateClipboardHistoryMaxItems = updateClipboardHistoryMaxItems;
     _suspendHotkeys = suspendHotkeys;
     _resumeHotkeys = resumeHotkeys;
@@ -208,12 +216,19 @@ public partial class SettingsWindow : Window
 
   private void InitializeHotkeyCapture()
   {
-    // Setup hotkey capture for all hotkey textboxes
-    SetupHotkeyTextBox(HotkeyText);
-    SetupHotkeyTextBox(PasteHistoryHotkeyText);
-    SetupHotkeyTextBox(ScreenshotHotkeyText);
-    SetupHotkeyTextBox(FloatingNoteHotkeyText);
+    foreach (var (box, _) in GetHotkeyFields())
+      SetupHotkeyTextBox(box);
   }
+
+  private (WpfTextBox Box, string Label)[] GetHotkeyFields() =>
+  [
+    (HotkeyText, "Settings_HotkeyTranslate"),
+    (PasteHistoryHotkeyText, "Settings_HotkeyPasteHistory"),
+    (ScreenshotHotkeyText, "Settings_HotkeyScreenshot"),
+    (FloatingNoteHotkeyText, "Settings_HotkeyFloatingNote"),
+    (LookupHotkeyText, "Lookup_Config_Hotkey"),
+    (LookupVoiceHotkeyText, "Lookup_Config_VoiceHotkey"),
+  ];
 
   private void SetupHotkeyTextBox(System.Windows.Controls.TextBox textBox)
   {
@@ -329,36 +344,9 @@ public partial class SettingsWindow : Window
 
   private string? CheckInternalHotkeyConflict(System.Windows.Controls.TextBox currentTextBox, string newHotkey)
   {
-    var normalizedNew = newHotkey.ToLowerInvariant().Replace(" ", "");
-
-    if (currentTextBox != HotkeyText)
-    {
-      var existing = (HotkeyText.Text ?? "").ToLowerInvariant().Replace(" ", "");
-      if (existing == normalizedNew)
-        return LocalizationService.GetString("Settings_HotkeyTranslate", "Translate");
-    }
-
-    if (currentTextBox != PasteHistoryHotkeyText)
-    {
-      var existing = (PasteHistoryHotkeyText.Text ?? "").ToLowerInvariant().Replace(" ", "");
-      if (existing == normalizedNew)
-        return LocalizationService.GetString("Settings_HotkeyPasteHistory", "Paste History");
-    }
-
-    if (currentTextBox != ScreenshotHotkeyText)
-    {
-      var existing = (ScreenshotHotkeyText.Text ?? "").ToLowerInvariant().Replace(" ", "");
-      if (existing == normalizedNew)
-        return LocalizationService.GetString("Settings_HotkeyScreenshot", "Screenshot");
-    }
-
-    if (currentTextBox != FloatingNoteHotkeyText)
-    {
-      var existing = (FloatingNoteHotkeyText.Text ?? "").ToLowerInvariant().Replace(" ", "");
-      if (existing == normalizedNew)
-        return LocalizationService.GetString("Settings_HotkeyFloatingNote", "Floating Note");
-    }
-
+    foreach (var (box, label) in GetHotkeyFields())
+      if (box != currentTextBox && HotkeyService.AreEquivalent(box.Text, newHotkey))
+        return LocalizationService.S(label);
     return null;
   }
 
@@ -580,6 +568,7 @@ public partial class SettingsWindow : Window
     FloatingNoteHotkeyText.Text = string.IsNullOrWhiteSpace(_settings.Settings.FloatingNoteHotkey)
       ? "Ctrl+Alt+N"
       : _settings.Settings.FloatingNoteHotkey;
+    LoadLookupFields();
     ClipboardHistorySlider.Value = Math.Clamp(_settings.Settings.ClipboardHistoryMaxItems, 1, 20);
     UpdateClipboardHistoryLabel();
     FromLangCombo.SelectedValue = string.IsNullOrWhiteSpace(_settings.Settings.DefaultFrom) ? "auto" : _settings.Settings.DefaultFrom;
@@ -853,6 +842,24 @@ public partial class SettingsWindow : Window
     ApplyProviderVisibility(providerId);
   }
 
+  private void LoadLookupFields()
+  {
+    var lookup = _settings.Settings.Lookup;
+    LookupHotkeyText.Text = LookupSettings.GetHotkey(lookup.Hotkey, LookupSettings.DefaultHotkey);
+    LookupVoiceHotkeyText.Text = LookupSettings.GetHotkey(lookup.VoiceHotkey, LookupSettings.DefaultVoiceHotkey);
+    LookupEndpointText.Text = string.IsNullOrWhiteSpace(lookup.Endpoint) ? LookupSettings.DefaultEndpoint : lookup.Endpoint;
+    LookupModelText.Text = string.IsNullOrWhiteSpace(lookup.Model) ? LookupSettings.DefaultModel : lookup.Model;
+    LookupKeyPassword.Password = string.Empty;
+    ClearLookupKey.IsChecked = false;
+    ClearLookupKey.Visibility = string.IsNullOrWhiteSpace(lookup.KeyProtected) ? Visibility.Collapsed : Visibility.Visible;
+    LookupFontSize.Value = lookup.FontSize;
+    LookupPadding.Value = lookup.Padding;
+    LookupWidth.Value = lookup.MaxWidth;
+  }
+
+  private static void ShowSettingsWarning(string message) =>
+    System.Windows.MessageBox.Show(message, "transtools", MessageBoxButton.OK, MessageBoxImage.Warning);
+
   private void Save()
   {
     // Validate hotkey
@@ -872,71 +879,57 @@ public partial class SettingsWindow : Window
     if (string.IsNullOrWhiteSpace(floatingNoteHotkeyValue))
       floatingNoteHotkeyValue = "Ctrl+Alt+N";
 
-    // Check for hotkey conflicts
-    var hotkeys = new[] { hotkeyValue, pasteHotkeyValue, screenshotHotkeyValue, floatingNoteHotkeyValue };
-    var uniqueHotkeys = hotkeys.Select(h => h.ToLowerInvariant()).Distinct().Count();
-    if (uniqueHotkeys != hotkeys.Length)
+    var lookup = _settings.Settings.Lookup;
+    var lookupHotkey = LookupSettings.GetHotkey(LookupHotkeyText.Text, LookupSettings.DefaultHotkey);
+    var voiceHotkey = LookupSettings.GetHotkey(LookupVoiceHotkeyText.Text, LookupSettings.DefaultVoiceHotkey);
+    var hotkeys = new[]
     {
-      System.Windows.MessageBox.Show(
-        LocalizationService.GetString("Msg_HotkeyConflictAllDifferent", "Hotkeys must all be different."),
-        "transtools",
-        MessageBoxButton.OK,
-        MessageBoxImage.Warning);
+      (Value: hotkeyValue, Previous: _settings.Settings.Hotkey, Apply: _applyHotkey, Error: "Msg_HotkeyApplyFailed"),
+      (Value: pasteHotkeyValue, Previous: _settings.Settings.PasteHistoryHotkey, Apply: _applyPasteHistoryHotkey, Error: "Msg_PasteHotkeyApplyFailed"),
+      (Value: screenshotHotkeyValue, Previous: _settings.Settings.ScreenshotHotkey, Apply: _applyScreenshotHotkey, Error: "Msg_ScreenshotHotkeyApplyFailed"),
+      (Value: floatingNoteHotkeyValue, Previous: _settings.Settings.FloatingNoteHotkey, Apply: _applyFloatingNoteHotkey, Error: "Msg_FloatingNoteHotkeyApplyFailed"),
+      (Value: lookupHotkey, Previous: lookup.Hotkey, Apply: _applyLookupHotkey, Error: "Lookup_ApplyShortcutFailed"),
+      (Value: voiceHotkey, Previous: lookup.VoiceHotkey, Apply: _applyLookupVoiceHotkey, Error: "Lookup_ApplyShortcutFailed"),
+    };
+    if (hotkeys.Select((item, index) => hotkeys.Take(index).Any(other =>
+          HotkeyService.AreEquivalent(item.Value, other.Value))).Any(conflict => conflict))
+    {
+      ShowSettingsWarning(LocalizationService.S("Msg_HotkeyConflictAllDifferent"));
       return;
     }
 
-    if (_applyHotkey is not null)
+    var lookupEndpoint = LookupEndpointText.Text.Trim();
+    if (lookupEndpoint.Length == 0)
+      lookupEndpoint = LookupSettings.DefaultEndpoint;
+    var lookupKey = ClearLookupKey.IsChecked == true ? null : lookup.KeyProtected;
+    try
     {
-      var error = _applyHotkey(hotkeyValue);
-      if (!string.IsNullOrWhiteSpace(error))
-      {
-        System.Windows.MessageBox.Show(
-          string.Format(LocalizationService.GetString("Msg_HotkeyApplyFailed", "Failed to apply translate hotkey: {0}"), error),
-          "transtools",
-          MessageBoxButton.OK,
-          MessageBoxImage.Warning);
-        return;
-      }
+      QwenLookupClient.GetCompletionUri(lookupEndpoint);
+      if (!string.IsNullOrWhiteSpace(LookupKeyPassword.Password))
+        lookupKey = SecretProtector.ProtectString(LookupKeyPassword.Password.Trim());
+    }
+    catch (LookupException ex)
+    {
+      ShowSettingsWarning(LocalizationService.S(ex.MessageKey));
+      return;
+    }
+    catch (CryptographicException)
+    {
+      ShowSettingsWarning(LocalizationService.S("Lookup_KeySaveFailed"));
+      return;
     }
 
-    if (_applyPasteHistoryHotkey is not null)
+    foreach (var (value, previous, apply, errorKey) in hotkeys)
     {
-      var error = _applyPasteHistoryHotkey(pasteHotkeyValue);
-      if (!string.IsNullOrWhiteSpace(error))
-      {
-        System.Windows.MessageBox.Show(
-          string.Format(LocalizationService.GetString("Msg_PasteHotkeyApplyFailed", "Failed to apply paste history hotkey: {0}"), error),
-          "transtools",
-          MessageBoxButton.OK,
-          MessageBoxImage.Warning);
-        return;
-      }
-    }
+      if (value == previous)
+        continue;
 
-    if (_applyScreenshotHotkey is not null)
-    {
-      var error = _applyScreenshotHotkey(screenshotHotkeyValue);
+      var error = apply?.Invoke(value);
       if (!string.IsNullOrWhiteSpace(error))
       {
-        System.Windows.MessageBox.Show(
-          string.Format(LocalizationService.GetString("Msg_ScreenshotHotkeyApplyFailed", "Failed to apply screenshot hotkey: {0}"), error),
-          "transtools",
-          MessageBoxButton.OK,
-          MessageBoxImage.Warning);
-        return;
-      }
-    }
-
-    if (_applyFloatingNoteHotkey is not null)
-    {
-      var error = _applyFloatingNoteHotkey(floatingNoteHotkeyValue);
-      if (!string.IsNullOrWhiteSpace(error))
-      {
-        System.Windows.MessageBox.Show(
-          string.Format(LocalizationService.GetString("Msg_FloatingNoteHotkeyApplyFailed", "Failed to apply floating note hotkey: {0}"), error),
-          "transtools",
-          MessageBoxButton.OK,
-          MessageBoxImage.Warning);
+        _suspendHotkeys?.Invoke();
+        _resumeHotkeys?.Invoke();
+        ShowSettingsWarning(string.Format(LocalizationService.S(errorKey), error));
         return;
       }
     }
@@ -946,6 +939,14 @@ public partial class SettingsWindow : Window
     _settings.Settings.PasteHistoryHotkey = pasteHotkeyValue;
     _settings.Settings.ScreenshotHotkey = screenshotHotkeyValue;
     _settings.Settings.FloatingNoteHotkey = floatingNoteHotkeyValue;
+    lookup.Hotkey = lookupHotkey;
+    lookup.VoiceHotkey = voiceHotkey;
+    lookup.Endpoint = lookupEndpoint;
+    lookup.Model = string.IsNullOrWhiteSpace(LookupModelText.Text) ? LookupSettings.DefaultModel : LookupModelText.Text.Trim();
+    lookup.KeyProtected = lookupKey;
+    lookup.FontSize = LookupFontSize.Value;
+    lookup.Padding = LookupPadding.Value;
+    lookup.MaxWidth = LookupWidth.Value;
     _settings.Settings.ClipboardHistoryMaxItems = (int)ClipboardHistorySlider.Value;
     _settings.Settings.DefaultFrom = (FromLangCombo.SelectedValue as string) ?? "auto";
     _settings.Settings.DefaultTo = (ToLangCombo.SelectedValue as string) ?? "zh-Hans";
@@ -1074,6 +1075,7 @@ public partial class SettingsWindow : Window
     _settings.Settings.PasteHistoryBubble.MaxWidthRatio = PH_MaxWidthSlider.Value;
 
     _settings.Save();
+    LoadLookupFields();
 
     // Apply language change if needed - restart app
     if (oldLanguage != _settings.Settings.Language)

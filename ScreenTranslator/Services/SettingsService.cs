@@ -45,6 +45,8 @@ public sealed class SettingsService
       Settings.Providers ??= new();
       Settings.LongScreenshot ??= new();
       Settings.FloatingNotes ??= new();
+      Settings.Lookup ??= new();
+      ReserveLookupHotkeys();
     }
     catch
     {
@@ -96,5 +98,22 @@ public sealed class SettingsService
       return LegacySettingsPath;
 
     return null;
+  }
+
+  private void ReserveLookupHotkeys()
+  {
+    var used = new[] { Settings.Hotkey, Settings.PasteHistoryHotkey, Settings.ScreenshotHotkey, Settings.FloatingNoteHotkey };
+    Settings.Lookup.Hotkey = FindDefault(Settings.Lookup.Hotkey, LookupSettings.DefaultHotkey, "Q");
+    Settings.Lookup.VoiceHotkey = FindDefault(Settings.Lookup.VoiceHotkey, LookupSettings.DefaultVoiceHotkey, "M");
+
+    string FindDefault(string? configured, string defaultValue, string key)
+    {
+      var value = LookupSettings.GetHotkey(configured, defaultValue);
+      if (!HotkeyService.AreEquivalent(value, defaultValue) || !used.Any(h => HotkeyService.AreEquivalent(h, value)))
+        return value;
+
+      return new[] { $"Ctrl+Shift+{key}", $"Alt+Shift+{key}", $"Ctrl+Alt+Shift+{key}", $"Win+Alt+{key}" }
+        .First(candidate => !used.Any(h => HotkeyService.AreEquivalent(h, candidate)));
+    }
   }
 }

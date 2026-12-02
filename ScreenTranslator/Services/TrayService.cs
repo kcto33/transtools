@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Forms;
+using ScreenTranslator.Models;
 using Wpf = System.Windows.Controls;
 
 namespace ScreenTranslator.Services;
@@ -14,6 +15,7 @@ public sealed class TrayService : IDisposable
   private bool _trayIconOwned;
 
   public event EventHandler? StartSelectionRequested;
+  public event EventHandler? StartLookupRequested;
   public event EventHandler? ShowPasteHistoryRequested;
   public event EventHandler? ShowFloatingNoteRequested;
   public event EventHandler? StartScreenshotRequested;
@@ -73,6 +75,16 @@ public sealed class TrayService : IDisposable
     };
     startItem.Click += (_, _) => StartSelectionRequested?.Invoke(this, EventArgs.Empty);
     menu.Items.Add(startItem);
+
+    var lookupItem = new Wpf.MenuItem
+    {
+      Header = LocalizationService.S("Lookup_Title"),
+      InputGestureText = gestureText
+        ? LookupSettings.GetHotkey(_settings.Settings.Lookup.Hotkey, LookupSettings.DefaultHotkey)
+        : string.Empty,
+    };
+    lookupItem.Click += (_, _) => StartLookupRequested?.Invoke(this, EventArgs.Empty);
+    menu.Items.Add(lookupItem);
 
     var pasteItem = new Wpf.MenuItem
     {

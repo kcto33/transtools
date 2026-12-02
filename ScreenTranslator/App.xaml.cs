@@ -1,4 +1,6 @@
 using System.Windows;
+using ScreenTranslator.Models;
+using ScreenTranslator.Services;
 
 namespace ScreenTranslator;
 
@@ -7,6 +9,8 @@ public partial class App : System.Windows.Application
   private const int PasteHistoryHotkeyId = 0xBEEE;
   private const int ScreenshotHotkeyId = 0xBEED;
   private const int FloatingNoteHotkeyId = 0xBEEC;
+  private const int LookupHotkeyId = 0xBEEB;
+  private const int LookupVoiceHotkeyId = 0xBEEA;
 
   private bool _hotkeysSuppressed;
   private Services.SettingsService? _settings;
@@ -17,6 +21,7 @@ public partial class App : System.Windows.Application
   private Services.PasteHistoryController? _pasteHistory;
   private Services.ScreenshotController? _screenshotController;
   private Services.FloatingNoteController? _floatingNotes;
+  private LookupController? _lookup;
 
   static App()
   {
@@ -40,10 +45,16 @@ public partial class App : System.Windows.Application
     _screenshotController = new Services.ScreenshotController(_settings.Settings);
     _floatingNotes = new Services.FloatingNoteController(_settings);
 
-    _flow = new Services.SelectionFlowController(_settings, _clipboardHistory, ApplyHotkey, ApplyPasteHistoryHotkey, ApplyScreenshotHotkey, ApplyFloatingNoteHotkey, UpdateClipboardHistoryMaxItems, SuspendHotkeys, ResumeHotkeys);
+    _flow = new Services.SelectionFlowController(
+      _settings, _clipboardHistory, ApplyHotkey, ApplyPasteHistoryHotkey, ApplyScreenshotHotkey, ApplyFloatingNoteHotkey,
+      UpdateClipboardHistoryMaxItems, SuspendHotkeys, ResumeHotkeys,
+      hotkey => ApplyHotkey(hotkey, LookupHotkeyId),
+      hotkey => ApplyHotkey(hotkey, LookupVoiceHotkeyId));
 
     _tray = new Services.TrayService(_settings);
+    _lookup = new LookupController(_settings, _clipboardHistory, _screenshotController, _tray.ShowStatus);
     _tray.StartSelectionRequested += async (_, _) => await _flow.StartSelectionOrTranslateSelectedTextAsync();
+    _tray.StartLookupRequested += async (_, _) => await _lookup.StartAsync(preferText: false);
     _tray.ShowPasteHistoryRequested += (_, _) => _pasteHistory.ShowOrClose();
     _tray.ShowFloatingNoteRequested += (_, _) => _floatingNotes?.CreateNewNote();
     _tray.StartScreenshotRequested += async (_, _) =>
@@ -71,12 +82,20 @@ public partial class App : System.Windows.Application
         await _screenshotController.StartScreenshotAsync();
       else if (id == FloatingNoteHotkeyId)
         _floatingNotes?.CreateNewNote();
+      else if (id == LookupHotkeyId)
+        await _lookup.StartAsync();
+      else if (id == LookupVoiceHotkeyId)
+      {
+        var hotkey = LookupSettings.GetHotkey(_settings.Settings.Lookup.VoiceHotkey, LookupSettings.DefaultVoiceHotkey);
+        await _lookup.StartVoiceAsync(HotkeyService.GetHeldKeyCheck(hotkey));
+      }
     };
     TryRegisterStartupHotkeys();
   }
 
   protected override void OnExit(ExitEventArgs e)
   {
+    _lookup?.Dispose();
     _hotkeys?.Dispose();
     _tray?.Dispose();
     _pasteHistory?.Dispose();
@@ -137,6 +156,19 @@ public partial class App : System.Windows.Application
       try { _hotkeys?.RegisterHotkey("Ctrl+Alt+N", FloatingNoteHotkeyId); } catch { }
       System.Windows.MessageBox.Show($"Floating note hotkey registration failed: {ex.Message}", "transtools");
     }
+
+    if (_settings is not null)
+    {
+      var lookup = _settings.Settings.Lookup;
+      RegisterLookupHotkey(LookupSettings.GetHotkey(lookup.Hotkey, LookupSettings.DefaultHotkey), LookupHotkeyId);
+      RegisterLookupHotkey(LookupSettings.GetHotkey(lookup.VoiceHotkey, LookupSettings.DefaultVoiceHotkey), LookupVoiceHotkeyId);
+    }
+  }
+
+  private void RegisterLookupHotkey(string hotkey, int id)
+  {
+    if (ApplyHotkey(hotkey, id) is not null)
+      _tray?.ShowStatus(string.Format(LocalizationService.S("Lookup_HotkeyUnavailable"), hotkey));
   }
 
   private string? ApplyHotkey(string hotkey)

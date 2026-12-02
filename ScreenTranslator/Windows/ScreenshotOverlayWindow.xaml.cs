@@ -146,6 +146,8 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   protected override void OnClosed(EventArgs e)
   {
     _isClosed = true;
+    _lookupResult?.TrySetResult(_lookupOutput);
+    _lookupOutput = [];
     base.OnClosed(e);
   }
 
@@ -551,6 +553,12 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     }
 
     _selectedRegion = CreatePixelSelectionRegion(selectionBounds);
+    if (_lookupResult is not null)
+    {
+      AddLookupSelection(selectionBounds, _selectedRegion);
+      return;
+    }
+
     EnterEditMode(selectionBounds);
   }
 
@@ -964,6 +972,13 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
   private void OnMouseDown(object sender, MouseButtonEventArgs e)
   {
+    if (_lookupResult is not null)
+    {
+      if (e.ChangedButton == MouseButton.Right)
+        Close();
+      return;
+    }
+
     if (e.ChangedButton == MouseButton.Middle && _selectedRegion.Width > 0)
     {
       PinSelection();
@@ -972,6 +987,12 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
   private void OnKeyDown(object sender, WpfKeyEventArgs e)
   {
+    if (_lookupResult is not null)
+    {
+      HandleLookupSelectionKey(e);
+      return;
+    }
+
     if (e.Key == Key.Escape)
     {
       Close();
@@ -987,7 +1008,11 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   {
     var fullRect = new RectangleGeometry(new Rect(0, 0, Width, Height));
 
-    if (selection.HasValue && selection.Value.Width > 0 && selection.Value.Height > 0)
+    if (_lookupSelections.Count > 0)
+    {
+      DarkOverlay.Data = new CombinedGeometry(GeometryCombineMode.Exclude, fullRect, GetLookupSelectionGeometry(selection));
+    }
+    else if (selection.HasValue && selection.Value.Width > 0 && selection.Value.Height > 0)
     {
       var selectionRect = new RectangleGeometry(selection.Value);
       DarkOverlay.Data = new CombinedGeometry(GeometryCombineMode.Exclude, fullRect, selectionRect);
@@ -1010,30 +1035,20 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     BackgroundImage.Height = _metrics.BackgroundSizeDip.Height;
   }
 
-  private BitmapSource? CropSelection()
+  private BitmapSource? CropSelection() => CropSelection(_selectedRegion);
+
+  private BitmapSource? CropSelection(WinRect region) =>
+    _capturedScreen is { } image ? CropDesktopRegion(image, _metrics.VirtualScreenPx.Location, region) : null;
+
+  internal static BitmapSource? CropDesktopRegion(BitmapSource image, DrawingPoint origin, WinRect region)
   {
-    if (_capturedScreen == null || _selectedRegion.Width <= 0)
-    {
+    var desktop = new WinRect(origin.X, origin.Y, image.PixelWidth, image.PixelHeight);
+    var crop = WinRect.Intersect(desktop, region);
+    if (crop.Width <= 0 || crop.Height <= 0)
       return null;
-    }
 
-    var imageStartX = _metrics.VirtualScreenPx.Left;
-    var imageStartY = _metrics.VirtualScreenPx.Top;
-
-    var cropX = _selectedRegion.X - imageStartX;
-    var cropY = _selectedRegion.Y - imageStartY;
-
-    cropX = Math.Max(0, cropX);
-    cropY = Math.Max(0, cropY);
-    var cropWidth = Math.Min(_selectedRegion.Width, _capturedScreen.PixelWidth - cropX);
-    var cropHeight = Math.Min(_selectedRegion.Height, _capturedScreen.PixelHeight - cropY);
-
-    if (cropWidth <= 0 || cropHeight <= 0)
-    {
-      return null;
-    }
-
-    var croppedBitmap = new CroppedBitmap(_capturedScreen, new Int32Rect(cropX, cropY, cropWidth, cropHeight));
+    var croppedBitmap = new CroppedBitmap(image,
+      new Int32Rect(crop.X - origin.X, crop.Y - origin.Y, crop.Width, crop.Height));
     croppedBitmap.Freeze();
     return croppedBitmap;
   }

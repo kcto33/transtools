@@ -47,6 +47,7 @@ public sealed class ScreenshotController
   private IScreenshotRegionSession? _longScreenshotSession;
   private IScreenshotRegionSession? _gifRecordingSession;
   private Task? _overlayStartTask;
+  private bool _lookupSelectionActive;
 
   public ScreenshotController(AppSettings settings)
     : this(
@@ -94,6 +95,9 @@ public sealed class ScreenshotController
 
   public Task StartScreenshotAsync()
   {
+    if (_lookupSelectionActive)
+      return Task.CompletedTask;
+
     if (_longScreenshotSession is not null)
     {
       _longScreenshotSession.Focus();
@@ -256,6 +260,30 @@ public sealed class ScreenshotController
     }
 
     _pinWindows.Clear();
+  }
+
+  internal async Task<IReadOnlyList<LookupScreenshot>> SelectLookupRegionsAsync(CancellationToken ct)
+  {
+    ct.ThrowIfCancellationRequested();
+    if (_lookupSelectionActive || _overlayWindow is not null || _freeformWindow is not null ||
+        _longScreenshotSession is not null || _gifRecordingSession is not null || _overlayStartTask is { IsCompleted: false })
+      throw new LookupException("Lookup_ScreenshotBusy");
+
+    _lookupSelectionActive = true;
+    try
+    {
+      var snapshot = await _overlayBackgroundCaptureAsync();
+      ct.ThrowIfCancellationRequested();
+      if (snapshot is null)
+        throw new LookupException("Lookup_CaptureFailed");
+
+      var overlay = new Windows.ScreenshotOverlayWindow(_settings, (_, _, _, _) => { }, initialCapturedScreen: snapshot);
+      return await overlay.SelectForLookupAsync(ct);
+    }
+    finally
+    {
+      _lookupSelectionActive = false;
+    }
   }
 
   private async Task StartScreenshotCoreAsync()

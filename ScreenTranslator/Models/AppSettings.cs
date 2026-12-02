@@ -31,6 +31,7 @@ public sealed class AppSettings
   public BubbleSettings PasteHistoryBubble { get; set; } = new();
 
   public FloatingNoteSettings FloatingNotes { get; set; } = new();
+  public LookupSettings Lookup { get; set; } = new();
 }
 
 public sealed class ProviderSettings

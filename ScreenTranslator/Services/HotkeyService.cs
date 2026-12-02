@@ -14,6 +14,11 @@ public sealed class HotkeyService : IDisposable
   private const uint MOD_SHIFT = 0x0004;
   private const uint MOD_WIN = 0x0008;
   private const uint MOD_NOREPEAT = 0x4000;
+  private const uint VkShift = 0x10;
+  private const uint VkControl = 0x11;
+  private const uint VkAlt = 0x12;
+  private const uint VkLeftWindows = 0x5B;
+  private const uint VkRightWindows = 0x5C;
 
   public event EventHandler? HotkeyPressed;
   public event EventHandler<int>? HotkeyPressedById;
@@ -89,6 +94,28 @@ public sealed class HotkeyService : IDisposable
     try { UnregisterHotKey(IntPtr.Zero, id); } catch { }
     _registeredIds.Remove(id);
   }
+
+  internal static bool HasCopyInterferingModifiers() =>
+    IsKeyDown(VkAlt) || IsKeyDown(VkShift) || IsKeyDown(VkLeftWindows) || IsKeyDown(VkRightWindows);
+
+  internal static Func<bool> GetHeldKeyCheck(string hotkey)
+  {
+    if (!TryParseHotkey(hotkey, out var modifiers, out var key, out _))
+      return () => false;
+
+    return () => IsKeyDown(key) &&
+      ((modifiers & MOD_CONTROL) == 0 || IsKeyDown(VkControl)) &&
+      ((modifiers & MOD_ALT) == 0 || IsKeyDown(VkAlt)) &&
+      ((modifiers & MOD_SHIFT) == 0 || IsKeyDown(VkShift)) &&
+      ((modifiers & MOD_WIN) == 0 || IsKeyDown(VkLeftWindows) || IsKeyDown(VkRightWindows));
+  }
+
+  internal static bool AreEquivalent(string first, string second) =>
+    TryParseHotkey(first, out var firstMods, out var firstKey, out _) &&
+    TryParseHotkey(second, out var secondMods, out var secondKey, out _) &&
+    firstMods == secondMods && firstKey == secondKey;
+
+  private static bool IsKeyDown(uint key) => (GetAsyncKeyState((int)key) & 0x8000) != 0;
 
   private static bool TryParseHotkey(string hotkey, out uint mods, out uint vk, out string error)
   {
@@ -255,4 +282,7 @@ public sealed class HotkeyService : IDisposable
 
   [DllImport("user32.dll", SetLastError = true)]
   private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+  [DllImport("user32.dll")]
+  private static extern short GetAsyncKeyState(int vKey);
 }

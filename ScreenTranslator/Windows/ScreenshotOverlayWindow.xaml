@@ -109,7 +109,7 @@
               Background="#99333333"
               CornerRadius="4"
               Padding="12,8">
-        <TextBlock Text="{DynamicResource ScreenshotOverlay_Hint}"
+        <TextBlock x:Name="OverlayHintText" Text="{DynamicResource ScreenshotOverlay_Hint}"
                    Foreground="White"
                    FontSize="14" />
       </Border>
