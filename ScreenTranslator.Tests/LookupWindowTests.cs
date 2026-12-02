@@ -1,11 +1,14 @@
 using System.Drawing;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using ScreenTranslator.Interop;
 using ScreenTranslator.Models;
 using ScreenTranslator.Services;
 using ScreenTranslator.Windows;
 using Xunit;
+using Screen = System.Windows.Forms.Screen;
 using WpfButton = System.Windows.Controls.Button;
 using WpfScrollViewer = System.Windows.Controls.ScrollViewer;
 using WpfTextBlock = System.Windows.Controls.TextBlock;
@@ -37,7 +40,94 @@ public sealed class LookupWindowTests
   }
 
   [Fact]
-  public async Task TheUserCanExpandDetailsWithoutIntroducingAnotherWindow()
+  public Task TheUserCanExpandDetailsWithoutIntroducingAnotherWindow() => WithBubbleAsync(bubble =>
+  {
+    bubble.SetAnswer(new LookupAnswer("一句结论", "展开后显示的细节"));
+    var summary = (WpfTextBlock)bubble.FindName("Summary");
+    var details = (WpfScrollViewer)bubble.FindName("DetailsPanel");
+
+    Assert.Equal("一句结论", summary.Text);
+    Assert.Equal(Visibility.Collapsed, details.Visibility);
+    ToggleDetails(bubble);
+    Assert.Equal(Visibility.Visible, details.Visibility);
+    ToggleDetails(bubble);
+    Assert.Equal(Visibility.Collapsed, details.Visibility);
+  });
+
+  [Fact]
+  public void ClampToWorkingAreaKeepsInBoundsPositionAndClampsOverflow()
+  {
+    var work = new Rectangle(0, 0, 1920, 1040);
+
+    Assert.Equal(new System.Drawing.Point(500, 400),
+      LookupBubbleWindow.ClampToWorkingArea(500, 400, new System.Drawing.Size(320, 90), work));
+    Assert.Equal(new System.Drawing.Point(1592, 942),
+      LookupBubbleWindow.ClampToWorkingArea(1700, 980, new System.Drawing.Size(320, 90), work));
+    Assert.Equal(new System.Drawing.Point(8, 8),
+      LookupBubbleWindow.ClampToWorkingArea(-20, -10, new System.Drawing.Size(320, 90), work));
+  }
+
+  [Fact]
+  public Task ExpandingDetailsKeepsTheBubbleTopLeftAnchoredInsteadOfJumpingUpward() => WithBubbleAsync(bubble =>
+  {
+    var work = Screen.PrimaryScreen!.WorkingArea;
+    bubble.SetAnswer(new LookupAnswer("一句结论", "第一行详情\n第二行详情\n第三行详情\n第四行详情"));
+    bubble.ShowAt(new Rectangle(work.Left + work.Width / 3, work.Top + work.Height / 3, 16, 16));
+    var initial = NativeBounds(bubble);
+
+    ToggleDetails(bubble);
+    bubble.UpdateLayout();
+    var expanded = NativeBounds(bubble);
+
+    Assert.Equal(initial.Location, expanded.Location);
+    Assert.True(expanded.Bottom > initial.Bottom);
+  });
+
+  [Fact]
+  public Task StreamingTheAnswerNearTheRightEdgeKeepsAllTextInBounds() => WithBubbleAsync(bubble =>
+  {
+    var work = Screen.PrimaryScreen!.WorkingArea;
+    bubble.ShowAt(new Rectangle(work.Right - 54, work.Top + work.Height / 2, 16, 16));
+    var initial = NativeBounds(bubble);
+
+    bubble.SetAnswer(new LookupAnswer("This streaming answer grows the popup well beyond the width of its waiting indicator."));
+    bubble.UpdateLayout();
+    var answered = NativeBounds(bubble);
+
+    Assert.True(answered.Width > initial.Width);
+    Assert.True(answered.Right <= work.Right - 8);
+    Assert.True(answered.Left < initial.Left);
+  });
+
+  [Fact]
+  public Task ExpandingNearTheBottomEdgeKeepsAllControlsInBounds() => WithBubbleAsync(bubble =>
+  {
+    var work = Screen.PrimaryScreen!.WorkingArea;
+    bubble.SetAnswer(new LookupAnswer("一句结论", "第一行详情\n第二行详情\n第三行详情\n第四行详情"));
+    bubble.ShowAt(new Rectangle(work.Left + work.Width / 3, work.Bottom - 32, 16, 16));
+    var initial = NativeBounds(bubble);
+
+    ToggleDetails(bubble);
+    bubble.UpdateLayout();
+    var expanded = NativeBounds(bubble);
+
+    Assert.True(expanded.Height > initial.Height);
+    Assert.True(expanded.Bottom <= work.Bottom - 8);
+    Assert.Equal(initial.Left, expanded.Left);
+    Assert.True(expanded.Top < initial.Top);
+  });
+
+  private static Rectangle NativeBounds(LookupBubbleWindow bubble)
+  {
+    var hwnd = new WindowInteropHelper(bubble).Handle;
+    Assert.True(NativeMethods.GetWindowRect(hwnd, out var rect));
+    return Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
+  }
+
+  private static void ToggleDetails(LookupBubbleWindow bubble) =>
+    ((WpfButton)bubble.FindName("SummaryButton")).RaiseEvent(new RoutedEventArgs(WpfButton.ClickEvent));
+
+  private static Task WithBubbleAsync(Action<LookupBubbleWindow> check)
   {
     var complete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var thread = new Thread(() =>
@@ -47,17 +137,7 @@ public sealed class LookupWindowTests
         var bubble = new LookupBubbleWindow(new LookupSettings(), new BubbleSettings());
         try
         {
-          bubble.SetAnswer(new LookupAnswer("一句结论", "展开后显示的细节"));
-          var summary = (WpfTextBlock)bubble.FindName("Summary");
-          var button = (WpfButton)bubble.FindName("SummaryButton");
-          var details = (WpfScrollViewer)bubble.FindName("DetailsPanel");
-
-          Assert.Equal("一句结论", summary.Text);
-          Assert.Equal(Visibility.Collapsed, details.Visibility);
-          button.RaiseEvent(new RoutedEventArgs(WpfButton.ClickEvent));
-          Assert.Equal(Visibility.Visible, details.Visibility);
-          button.RaiseEvent(new RoutedEventArgs(WpfButton.ClickEvent));
-          Assert.Equal(Visibility.Collapsed, details.Visibility);
+          check(bubble);
         }
         finally
         {
@@ -72,6 +152,6 @@ public sealed class LookupWindowTests
     }) { IsBackground = true };
     thread.SetApartmentState(ApartmentState.STA);
     thread.Start();
-    await complete.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    return complete.Task.WaitAsync(TimeSpan.FromSeconds(5));
   }
 }

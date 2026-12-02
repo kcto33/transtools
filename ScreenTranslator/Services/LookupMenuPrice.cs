@@ -1,19 +1,25 @@
 using System.Drawing;
-using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace ScreenTranslator.Services;
 
 internal sealed record LookupMenuPrice(string Label, CurrencyAmount Amount)
 {
+  private const string AmountToken = @"(?<number>[0-9]+(?:(?:[.,]|[ \u00A0\u202F])[0-9]+)*)";
+  private const string CodeToken = @"(?<code>[A-Z]{3})";
+  private const string SymbolToken = @"(?<symbol>[$€£¥₩฿₹])";
+  private const string CurrencyToken = @"(?:" + CodeToken + @"(?:\s*" + SymbolToken + @")?|" +
+    SymbolToken + @"(?:\s*" + CodeToken + @")?)";
   private static readonly OcrService Ocr = new();
   private static readonly Regex Price = new(
-    @"(?<![\p{L}\d.,])(?:[A-Z]{3}\s*[0-9]+(?:[.,][0-9]+)*|[0-9]+(?:[.,][0-9]+)*\s*[A-Z]{3}|[€£₩฿₹]\s*[0-9]+(?:[.,][0-9]+)*|[0-9]+(?:[.,][0-9]+)*\s*[€£₩฿₹])(?![\p{L}\d.,])",
+    $@"(?<![\p{{L}}\d.,])(?:{CurrencyToken}\s*{AmountToken}(?:\s*{CurrencyToken})?|{AmountToken}\s*{CurrencyToken})(?![\p{{L}}\d.,])",
     RegexOptions.CultureInvariant);
-  private static readonly Regex DecimalComma = new(@"^\d+,\d{1,2}$", RegexOptions.CultureInvariant);
-  private static readonly Regex IsoDecimalComma = new(@"(?<=\d),(?=\d{1,2}(?:\s|[A-Z]{3}|$))", RegexOptions.CultureInvariant);
+  private static readonly Regex LatinDiacritics = new(@"([A-Za-z])\p{M}+", RegexOptions.CultureInvariant);
+  private static readonly Regex Whitespace = new(@"\s+", RegexOptions.CultureInvariant);
+  private IReadOnlyList<string> CompetingLabels { get; init; } = Array.Empty<string>();
 
   internal static async Task<LookupMenuPrice?> ReadAsync(byte[] image, CancellationToken ct)
   {
@@ -40,85 +46,127 @@ internal sealed record LookupMenuPrice(string Label, CurrencyAmount Amount)
 
   internal static LookupMenuPrice? FindFeaturedPrice(IReadOnlyList<(string Text, RectangleF Bounds)> lines)
   {
-    var prices = lines.SelectMany(line => Price.Matches(line.Text)
-        .Select(match => (Line: line, Match: match, Amount: ParsePrice(match.Value))))
-      .Where(price => price.Amount is not null)
-      .OrderByDescending(price => price.Line.Bounds.Height)
-      .Take(2)
+    var candidates = lines.SelectMany(line => Price.Matches(line.Text).Select(match => (Line: line, Match: match)))
+      .OrderByDescending(candidate => candidate.Line.Bounds.Height)
       .ToArray();
-    if (prices.Length == 0 || prices[0].Line.Bounds.Height <= 0 ||
-        (prices.Length == 2 && prices[0].Line.Bounds.Height < prices[1].Line.Bounds.Height * 1.25f))
+    if (candidates.Length == 0 || candidates[0].Line.Bounds.Height <= 0 ||
+        (candidates.Length > 1 && candidates[0].Line.Bounds.Height < candidates[1].Line.Bounds.Height * 1.25f))
       return null;
 
-    var (line, match, amount) = prices[0];
+    var (line, match) = candidates[0];
+    var beforePrice = line.Text.AsSpan(0, match.Index).TrimEnd();
+    if (beforePrice.Length > 0 && beforePrice[^1] is '-' or '+' or '−' or '－' or '＋')
+      return null;
+
+    var amount = ParsePrice(match);
+    var label = ReadLabel(line, match, lines);
+    if (amount is null || !IsLabel(label))
+      return null;
+
+    var name = NormalizeLabel(label);
+    var competingNames = candidates.Skip(1)
+      .Select(candidate => NormalizeLabel(ReadLabel(candidate.Line, candidate.Match, lines)))
+      .Where(other => ContainsWholeLabel(other, name))
+      .Distinct(StringComparer.Ordinal)
+      .ToArray();
+    if (competingNames.Contains(name, StringComparer.Ordinal))
+      return null;
+
+    return competingNames.Length == 0
+      ? new LookupMenuPrice(label, amount)
+      : new LookupMenuPrice(label, amount) { CompetingLabels = competingNames };
+  }
+
+  internal bool IsNamedIn(string summary)
+  {
+    var comparable = NormalizeLabel(summary);
+    return ContainsWholeLabel(comparable, NormalizeLabel(Label)) &&
+      !CompetingLabels.Any(other => ContainsWholeLabel(comparable, other));
+  }
+
+  private static string ReadLabel((string Text, RectangleF Bounds) line, Match match,
+    IReadOnlyList<(string Text, RectangleF Bounds)> lines)
+  {
     var label = TrimLabel(line.Text[..match.Index]);
     var suffix = TrimLabel(line.Text[(match.Index + match.Length)..]);
-    if (label.Length == 0)
-      label = suffix;
-    else if (suffix.Length > 0)
-      return null;
+    if (label.Length > 0 || suffix.Length > 0)
+      return label.Length == 0 ? suffix : suffix.Length == 0 ? label : string.Empty;
 
-    if (label.Length == 0)
-    {
-      // OCR can return the name and a right-aligned price in separate columns.
-      label = lines.Where(other => other.Bounds.Right <= line.Bounds.Left &&
-          IsOnSameRow(other.Bounds, line.Bounds) && !Price.IsMatch(other.Text))
-        .OrderByDescending(other => other.Bounds.Right)
-        .Select(other => TrimLabel(other.Text))
-        .FirstOrDefault() ?? string.Empty;
-    }
-
-    return amount is not null && label.Count(char.IsLetter) >= 4 && label.Length <= 65
-      ? new LookupMenuPrice(label, amount)
-      : null;
+    // OCR can return the name and a right-aligned price in separate columns.
+    var aligned = lines.Where(other => other.Bounds.Right <= line.Bounds.Left &&
+        IsOnSameRow(other.Bounds, line.Bounds) && !Price.IsMatch(other.Text))
+      .Select(other => TrimLabel(other.Text))
+      .Where(IsLabel)
+      .Take(2)
+      .ToArray();
+    return aligned is [var only] ? only : string.Empty;
   }
 
-  internal bool IsNamedIn(string summary) => CultureInfo.InvariantCulture.CompareInfo.IndexOf(
-    summary, Label, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0;
-
-  private static CurrencyAmount? ParsePrice(string token)
+  private static CurrencyAmount? ParsePrice(Match token)
   {
-    var trimmed = token.Trim().Replace('\u00A0', ' ').Replace('\u202F', ' ');
-    if (trimmed.Length < 2)
+    var codes = token.Groups["code"].Captures.Select(capture => capture.Value).Distinct(StringComparer.Ordinal).ToArray();
+    var symbols = token.Groups["symbol"].Captures.Select(capture => capture.Value[0]).Distinct().ToArray();
+    if (codes.Length > 1 || symbols.Length > 1)
       return null;
 
-    var code = TryMapSymbol(trimmed[0]);
-    string amountText;
-    if (code is not null)
-    {
-      amountText = trimmed[1..].Trim();
-    }
-    else if ((code = TryMapSymbol(trimmed[^1])) is not null)
-    {
-      amountText = trimmed[..^1].Trim();
-    }
-    else
-    {
-      var direct = LookupCurrency.ParseSelectedAmount(trimmed);
-      if (direct is not null)
-        return direct;
-
-      // Support European decimal commas like "EUR 12,50" or "12,50 EUR".
-      var normalized = IsoDecimalComma.Replace(trimmed, ".");
-      return normalized == trimmed ? null : LookupCurrency.ParseSelectedAmount(normalized);
-    }
-
-    if (DecimalComma.IsMatch(amountText))
-      amountText = amountText.Replace(',', '.');
-    return LookupCurrency.ParseAmount(code, amountText);
+    var number = token.Groups["number"].Value;
+    if (symbols is [])
+      return LookupCurrency.ParseSelectedAmount(token.Value);
+    if (codes is [var explicitCode])
+      return AllowsSymbol(symbols[0], explicitCode) ? LookupCurrency.ParseSelectedAmount($"{explicitCode} {number}") : null;
+    return GetSymbolCode(symbols[0]) is { } code ? LookupCurrency.ParseDisplayedAmount(code, number) : null;
   }
 
-  private static string? TryMapSymbol(char symbol) => symbol switch
+  private static string? GetSymbolCode(char symbol) => symbol switch
   {
     '€' => "EUR",
-    '£' => "GBP",
-    '₩' => "KRW",
     '฿' => "THB",
     '₹' => "INR",
     _ => null,
   };
 
+  private static bool AllowsSymbol(char symbol, string code) => symbol switch
+  {
+    '$' => code is "ARS" or "AUD" or "CAD" or "HKD" or "MXN" or "NZD" or "SGD" or "TWD" or "USD",
+    '£' => code is "GBP" or "EGP" or "FKP" or "GIP" or "LBP" or "SHP" or "SYP",
+    '¥' => code is "CNY" or "JPY",
+    '₩' => code is "KRW" or "KPW",
+    _ => GetSymbolCode(symbol) == code,
+  };
+
+  private static string NormalizeLabel(string text)
+  {
+    var folded = LatinDiacritics.Replace(text.Normalize(NormalizationForm.FormD), "$1");
+    return Whitespace.Replace(folded, " ").Trim().Normalize(NormalizationForm.FormC).ToUpperInvariant();
+  }
+
+  private static bool ContainsWholeLabel(string text, string label)
+  {
+    if (label.Length == 0)
+      return false;
+
+    for (var start = text.IndexOf(label, StringComparison.Ordinal); start >= 0;
+      start = text.IndexOf(label, start + 1, StringComparison.Ordinal))
+    {
+      var end = start + label.Length;
+      if ((start == 0 || !JoinsLabel(text[start - 1], label[0])) &&
+          (end == text.Length || !JoinsLabel(label[^1], text[end])))
+        return true;
+    }
+
+    return false;
+  }
+
+  private static bool JoinsLabel(char left, char right) =>
+    char.IsLetterOrDigit(left) && char.IsLetterOrDigit(right) &&
+    (char.IsDigit(left) || char.IsDigit(right) || IsCjk(left) == IsCjk(right));
+
+  private static bool IsCjk(char character) => character is >= '\u3040' and <= '\u30FF' or
+    >= '\u3400' and <= '\u9FFF' or >= '\uAC00' and <= '\uD7AF';
+
   private static string TrimLabel(string text) => text.Trim().Trim(' ', ':', '.', '·', '-', '_', '…');
+
+  private static bool IsLabel(string text) => text.Length <= 65 && text.Count(char.IsLetter) >= 4;
 
   private static bool IsOnSameRow(RectangleF left, RectangleF right)
   {

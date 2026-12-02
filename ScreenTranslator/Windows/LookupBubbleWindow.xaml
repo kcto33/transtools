@@ -7,6 +7,7 @@
         WindowStyle="None"
         ResizeMode="NoResize"
         SizeToContent="WidthAndHeight"
+        WindowStartupLocation="Manual"
         ShowInTaskbar="False"
         ShowActivated="False"
         Focusable="False"

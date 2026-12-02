@@ -9,11 +9,14 @@ internal sealed record CurrencyAmount(string Code, decimal Amount);
 internal static class LookupCurrency
 {
   private static readonly Regex AmountPattern = new(
-    @"^(?:(?<code>[A-Z]{3})\s*(?<amount>\d[\d., ]*)|(?<amount>\d[\d., ]*?)\s*(?<code>[A-Z]{3}))$",
+    @"^(?:(?<code>[A-Za-z]{3})\s*(?<amount>[0-9][0-9., ]*)|(?<amount>[0-9][0-9., ]*?)\s*(?<code>[A-Za-z]{3}))$",
     RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
   private static readonly Regex DecimalPattern = new(
     @"^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$",
     RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+  private static readonly Regex SpaceGroupedAmount = new(@"^[0-9]{1,3}(?: [0-9]{3})+(?:[.,][0-9]+)?$",
+    RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+  private static readonly Regex PossibleCode = new(@"(?<![A-Za-z])[A-Za-z]{3}(?![A-Za-z])", RegexOptions.CultureInvariant);
   private static readonly Dictionary<string, (string Chinese, string English, string Country)> Names = new(StringComparer.Ordinal)
   {
     ["ARS"] = ("阿根廷比索", "Argentine peso", "阿根廷"),
@@ -42,25 +45,61 @@ internal static class LookupCurrency
     ["ZAR"] = ("南非兰特", "South African rand", "南非"),
   };
   private static readonly Dictionary<string, string> TargetAliases = CreateTargetAliases();
+  private static readonly Lazy<HashSet<string>> RegionalCodes = new(() => CultureInfo.GetCultures(CultureTypes.SpecificCultures)
+    .Select(culture => new RegionInfo(culture.Name).ISOCurrencySymbol)
+    .Where(IsCode).ToHashSet(StringComparer.Ordinal));
   private static readonly string CurrencyNames = string.Join("|", TargetAliases.Keys.OrderByDescending(x => x.Length).Select(Regex.Escape));
   private static readonly Regex TargetPattern = new(
     @"(?:换算(?:成|为|到)?|换成|兑换成|折(?:算|合|成)?|约?合|等于|多少|(?:默认)?(?:用|按)|默认|\b(?:in|into|to|how many)\s+)\s*(?:(?:大概|大约|约)?多少\s*)?(?<code>"
-      + CurrencyNames + @")(?![A-Za-z])",
+      + CurrencyNames + @"|[A-Za-z]{3})(?![A-Za-z])",
     RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
   private static readonly Regex CurrencyMention = new(
     @"(?<![A-Za-z])(?:" + CurrencyNames + @")(?![A-Za-z])|(?<![A-Za-z])Bs\.?(?=\s*\d)|\p{Sc}|(?<=\d)\s*[块元圆镑欧刀円]",
     RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
-  internal static bool MayContainAmount(string text) => CurrencyMention.IsMatch(text);
+  internal static bool MayContainAmount(string text) => CurrencyMention.IsMatch(text) ||
+    (text.Any(char.IsAsciiDigit) && PossibleCode.Matches(text).Any(match =>
+      IsKnownCurrencyCode(match.Value.ToUpperInvariant())));
 
   internal static CurrencyAmount? ParseSelectedAmount(string text)
   {
     var match = AmountPattern.Match(text.Trim().Replace('\u00A0', ' ').Replace('\u202F', ' '));
-    var code = match.Groups["code"].Value;
-    return match.Success && Names.ContainsKey(code)
-      ? ParseAmount(code, match.Groups["amount"].Value.Trim())
+    var code = match.Groups["code"].Value.ToUpperInvariant();
+    return match.Success && IsKnownCurrencyCode(code)
+      ? ParseDisplayedAmount(code, match.Groups["amount"].Value)
       : null;
   }
+
+  internal static CurrencyAmount? ParseDisplayedAmount(string code, string text)
+  {
+    var amount = text.Trim().Replace('\u00A0', ' ').Replace('\u202F', ' ');
+    if (amount.Contains(' '))
+      return SpaceGroupedAmount.IsMatch(amount) ? ParseAmount(code, amount.Replace(" ", "").Replace(',', '.')) : null;
+
+    var dot = amount.LastIndexOf('.');
+    var comma = amount.LastIndexOf(',');
+    if (dot >= 0 && comma >= 0)
+    {
+      var decimalIndex = Math.Max(dot, comma);
+      var integer = amount[..decimalIndex];
+      if (integer.Contains(amount[decimalIndex]))
+        return null;
+      return ParseAmount(code, $"{integer.Replace('.', ',')}.{amount[(decimalIndex + 1)..]}");
+    }
+
+    var separator = Math.Max(dot, comma);
+    if (separator < 0)
+      return ParseAmount(code, amount);
+    if (separator != amount.IndexOf(amount[separator]))
+      return ParseAmount(code, amount.Replace('.', ','));
+
+    // A lone separator followed by three digits can be a decimal or a thousands separator.
+    if (separator is >= 1 and <= 3 && amount.Length - separator == 4)
+      return null;
+    return ParseAmount(code, amount.Replace(',', '.'));
+  }
+
+  private static bool IsKnownCurrencyCode(string code) => Names.ContainsKey(code) || RegionalCodes.Value.Contains(code);
 
   internal static CurrencyAmount? ParseAmount(string code, string text)
   {
@@ -92,8 +131,27 @@ internal static class LookupCurrency
   internal static string? GetExplicitTarget(string question)
   {
     var targets = TargetPattern.Matches(question)
-      .Select(m => TargetAliases[m.Groups["code"].Value]).Distinct().Take(2).ToArray();
+      .Select(match => match.Groups["code"].Value)
+      .Select(value => TargetAliases.TryGetValue(value, out var code) ? code : value.ToUpperInvariant())
+      .Where(IsKnownCurrencyCode).Distinct().Take(2).ToArray();
     return targets.Length == 1 ? targets[0] : null;
+  }
+
+  internal static string RemoveEstimatedConversion(string text, string target)
+  {
+    if (text.Length == 0)
+      return text;
+
+    var aliases = TargetAliases.Where(alias => alias.Value == target).Select(alias => alias.Key)
+      .Append(target).Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(alias => alias.Length).Select(Regex.Escape);
+    var targetUnit = $"(?:{string.Join("|", aliases)}{(target == "USD" ? @"|\$" : "")})";
+    var anyUnit = $@"(?:{CurrencyNames}|[$€£¥₩฿₹])";
+    const string number = @"[0-9]+(?:[.,][0-9]+)*";
+    const string conversion = @"(?:约合|折合|约等于|相当于|换算(?:后|成|为)?|≈|\bequivalent to\s+)";
+    const string estimate = @"(?:约为|大约(?:为)?|约|~|\b(?:approximately|roughly|about)\s+)";
+    string Amount(string unit) => $@"(?:{number}\s*{unit}|{unit}\s*{number}(?:\s*[元块])?)";
+    var fragment = $@"(?:[，,；;]\s*|[ \t]*)(?:[（(]\s*)?(?:{conversion}\s*{Amount(anyUnit)}|{estimate}\s*{Amount(targetUnit)})(?![A-Za-z])(?:左右|上下)?(?:[ \t]*[）)])?";
+    return Regex.Replace(text, fragment, string.Empty, RegexOptions.CultureInvariant | RegexOptions.IgnoreCase).Trim();
   }
 
   internal static bool ObservePreference(LookupSettings settings, string currency)

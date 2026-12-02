@@ -405,8 +405,8 @@ public sealed class LookupQueryTests
 
   [Theory]
   [InlineData("Carbonara", "€12,50", "EUR", 12.50)]
-  [InlineData("Fish and Chips", "£18.50", "GBP", 18.50)]
-  [InlineData("Bibimbap", "₩12,000", "KRW", 12000)]
+  [InlineData("Fish and Chips", "£18.50", null, 0)]
+  [InlineData("Bibimbap", "₩12,000", null, 0)]
   [InlineData("Paella", "14,90 EUR", "EUR", 14.90)]
   [InlineData("Burger", "$20", null, 0)]
   [InlineData("Ramen", "¥880", null, 0)]
@@ -466,6 +466,69 @@ public sealed class LookupQueryTests
     Assert.Equal(["≈ 10.92 美元，Pique macho", "Sopa de maní 是玻利维亚花生汤。"], progress);
     Assert.Equal("Sopa de maní 是玻利维亚花生汤。", answer.Summary);
     Assert.False(answer.CurrencyConverted);
+  }
+
+  [Theory]
+  [InlineData("Pique macho 是牛肉香肠配薯条。", true, true)]
+  [InlineData("Pique macho 是牛肉香肠配薯条。", true, false)]
+  [InlineData("Sopa de maní 是花生汤。", false, false)]
+  public async Task TheFinalModelAnswerUsesOnlyAMatchingLocalQuoteThatFinishesSoon(
+    string summary, bool matchesLocalPrice, bool finishQuote)
+  {
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+    var ct = timeout.Token;
+    var rateRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var allowRate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var rateCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var firstShown = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var http = new HttpClient(new Handler(async (request, token) =>
+    {
+      if (request.Method == HttpMethod.Get)
+      {
+        rateRequested.TrySetResult();
+        try
+        {
+          await allowRate.Task.WaitAsync(token);
+          return JsonResponse("""{"date":"2026-12-01","base":"BOB","quote":"USD","rate":0.083963}""");
+        }
+        catch (OperationCanceledException)
+        {
+          rateCancelled.TrySetResult();
+          throw;
+        }
+      }
+
+      await rateRequested.Task.WaitAsync(token);
+      return new HttpResponseMessage(HttpStatusCode.OK)
+      {
+        Content = new StringContent(EventData(summary + "\n") + "data: [DONE]\n", Encoding.UTF8, "text/event-stream"),
+      };
+    }));
+    var lookup = new LookupQueryService(http, (_, _) =>
+      Task.FromResult<LookupMenuPrice?>(new LookupMenuPrice("Pique macho", new CurrencyAmount("BOB", 130))));
+
+    var query = lookup.QueryAsync(CreateTestSettings(), [new LookupInput(null, [1], "image/png")], [], null, "USD", true,
+      value => firstShown.TrySetResult(value), ct);
+
+    Assert.Equal(summary, await firstShown.Task.WaitAsync(ct));
+    if (matchesLocalPrice)
+      Assert.NotSame(query, await Task.WhenAny(query, Task.Delay(80, ct)));
+    if (finishQuote)
+      allowRate.SetResult();
+
+    var answer = await query.WaitAsync(ct);
+    if (finishQuote)
+    {
+      Assert.Equal("≈ 10.92 美元，Pique macho 是牛肉香肠配薯条", answer.Summary);
+      Assert.True(answer.CurrencyConverted);
+      Assert.Contains("2026-12-01", answer.Details);
+    }
+    else
+    {
+      Assert.Equal(summary, answer.Summary);
+      Assert.False(answer.CurrencyConverted);
+      await rateCancelled.Task.WaitAsync(ct);
+    }
   }
 
   [Fact]
