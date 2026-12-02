@@ -422,6 +422,8 @@
                 <TextBox x:Name="LookupEndpointText" Margin="0,4,0,10" />
                 <TextBlock Style="{StaticResource FieldLabel}" Text="{DynamicResource Lookup_Config_Model}" />
                 <TextBox x:Name="LookupModelText" Margin="0,4,0,10" />
+                <TextBlock Style="{StaticResource FieldLabel}" Text="{DynamicResource Lookup_Config_QuickModel}" />
+                <TextBox x:Name="LookupQuickModelText" Margin="0,4,0,10" ToolTip="{DynamicResource Lookup_Config_QuickModelHint}" />
                 <TextBlock Style="{StaticResource FieldLabel}" Text="{DynamicResource Lookup_Config_SpeechModel}" />
                 <TextBox x:Name="LookupSpeechModelText" Margin="0,4,0,10" />
                 <TextBlock Style="{StaticResource FieldLabel}" Text="API Key" />

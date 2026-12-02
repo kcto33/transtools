@@ -13,6 +13,7 @@ public sealed class LookupSettings
   public string VoiceHotkey { get; set; } = DefaultVoiceHotkey;
   public string Endpoint { get; set; } = DefaultEndpoint;
   public string Model { get; set; } = DefaultModel;
+  public string? QuickModel { get; set; }
   public string SpeechModel { get; set; } = DefaultSpeechModel;
   public string? KeyProtected { get; set; }
   public double FontSize { get; set; } = 14;

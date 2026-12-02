@@ -59,8 +59,9 @@ internal sealed class LookupController : IDisposable
     popup.Closed += (_, _) => EndSession(session);
     popup.AddSelectionRequested += async (_, _) => await AddSelectionAsync(session);
     popup.VoiceRequested += async (_, _) => await StartVoiceAsync();
+    var query = SubmitAsync(session, null);
     popup.ShowAt(selection.Anchor);
-    await SubmitAsync(session, null);
+    await query;
   }
 
   internal async Task StartVoiceAsync(Func<bool>? held = null)
@@ -144,8 +145,9 @@ internal sealed class LookupController : IDisposable
 
     session.Inputs.AddRange(selection.Inputs);
     session.Anchor = selection.Anchor;
+    var query = SubmitAsync(session, session.LastQuestion);
     session.Bubble.ShowAt(session.Anchor);
-    await SubmitAsync(session, session.LastQuestion);
+    await query;
   }
 
   private async Task<LookupCapture?> SelectAsync(bool preferText, Session? existing)
@@ -288,10 +290,10 @@ internal sealed class LookupController : IDisposable
     return NativeMethods.GetCursorPos(out var p) ? new Rectangle(p.X, p.Y, 16, 16) : new Rectangle(0, 0, 16, 16);
   }
 
-  private static LookupInput EncodeImage(BitmapSource image, CancellationToken ct)
+  internal static LookupInput EncodeImage(BitmapSource image, CancellationToken ct)
   {
     ct.ThrowIfCancellationRequested();
-    const int MaxEdge = 2880;
+    const int MaxEdge = 1280;
     var longestEdge = Math.Max(image.PixelWidth, image.PixelHeight);
     if (longestEdge > MaxEdge)
     {
@@ -299,8 +301,8 @@ internal sealed class LookupController : IDisposable
       image = new TransformedBitmap(image, new WpfScaleTransform(scale, scale));
     }
 
-    var useJpeg = (long)image.PixelWidth * image.PixelHeight >= 1_000_000;
-    BitmapEncoder encoder = useJpeg ? new JpegBitmapEncoder { QualityLevel = 90 } : new PngBitmapEncoder();
+    var useJpeg = (long)image.PixelWidth * image.PixelHeight >= 300_000;
+    BitmapEncoder encoder = useJpeg ? new JpegBitmapEncoder { QualityLevel = 85 } : new PngBitmapEncoder();
     encoder.Frames.Add(BitmapFrame.Create(image));
     using var stream = new MemoryStream();
     encoder.Save(stream);

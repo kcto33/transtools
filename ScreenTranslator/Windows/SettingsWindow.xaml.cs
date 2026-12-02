@@ -849,6 +849,7 @@ public partial class SettingsWindow : Window
     LookupVoiceHotkeyText.Text = LookupSettings.GetHotkey(lookup.VoiceHotkey, LookupSettings.DefaultVoiceHotkey);
     LookupEndpointText.Text = string.IsNullOrWhiteSpace(lookup.Endpoint) ? LookupSettings.DefaultEndpoint : lookup.Endpoint;
     LookupModelText.Text = string.IsNullOrWhiteSpace(lookup.Model) ? LookupSettings.DefaultModel : lookup.Model;
+    LookupQuickModelText.Text = lookup.QuickModel ?? string.Empty;
     LookupSpeechModelText.Text = string.IsNullOrWhiteSpace(lookup.SpeechModel) ? LookupSettings.DefaultSpeechModel : lookup.SpeechModel;
     LookupKeyPassword.Password = string.Empty;
     ClearLookupKey.IsChecked = false;
@@ -944,6 +945,7 @@ public partial class SettingsWindow : Window
     lookup.VoiceHotkey = voiceHotkey;
     lookup.Endpoint = lookupEndpoint;
     lookup.Model = string.IsNullOrWhiteSpace(LookupModelText.Text) ? LookupSettings.DefaultModel : LookupModelText.Text.Trim();
+    lookup.QuickModel = string.IsNullOrWhiteSpace(LookupQuickModelText.Text) ? null : LookupQuickModelText.Text.Trim();
     lookup.SpeechModel = string.IsNullOrWhiteSpace(LookupSpeechModelText.Text)
       ? LookupSettings.DefaultSpeechModel
       : LookupSpeechModelText.Text.Trim();

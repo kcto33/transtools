@@ -42,11 +42,16 @@ internal static class LookupCurrency
     ["ZAR"] = ("南非兰特", "South African rand", "南非"),
   };
   private static readonly Dictionary<string, string> TargetAliases = CreateTargetAliases();
+  private static readonly string CurrencyNames = string.Join("|", TargetAliases.Keys.OrderByDescending(x => x.Length).Select(Regex.Escape));
   private static readonly Regex TargetPattern = new(
     @"(?:换算(?:成|为|到)?|换成|兑换成|折(?:算|合|成)?|约?合|等于|多少|(?:默认)?(?:用|按)|默认|\b(?:in|into|to|how many)\s+)\s*(?:(?:大概|大约|约)?多少\s*)?(?<code>"
-      + string.Join("|", TargetAliases.Keys.OrderByDescending(x => x.Length).Select(Regex.Escape))
-      + @")(?![A-Za-z])",
+      + CurrencyNames + @")(?![A-Za-z])",
     RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+  private static readonly Regex CurrencyMention = new(
+    @"(?<![A-Za-z])(?:" + CurrencyNames + @")(?![A-Za-z])|(?<![A-Za-z])Bs\.?(?=\s*\d)|\p{Sc}|(?<=\d)\s*[块元圆镑欧刀円]",
+    RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+  internal static bool MayContainAmount(string text) => CurrencyMention.IsMatch(text);
 
   internal static CurrencyAmount? ParseSelectedAmount(string text)
   {

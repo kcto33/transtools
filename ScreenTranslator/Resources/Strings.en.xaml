@@ -7,7 +7,9 @@
   <sys:String x:Key="Lookup_Title">Lookup Anything</sys:String>
   <sys:String x:Key="Lookup_Config_Provider">Qwen API</sys:String>
   <sys:String x:Key="Lookup_Config_Endpoint">API endpoint</sys:String>
-  <sys:String x:Key="Lookup_Config_Model">Vision model</sys:String>
+  <sys:String x:Key="Lookup_Config_Model">Primary vision model</sys:String>
+  <sys:String x:Key="Lookup_Config_QuickModel">Fast vision model (optional)</sys:String>
+  <sys:String x:Key="Lookup_Config_QuickModelHint">Used for quick text and screen lookups. Leave empty to use the primary model.</sys:String>
   <sys:String x:Key="Lookup_Config_SpeechModel">Speech transcription model</sys:String>
   <sys:String x:Key="Lookup_Config_KeyHint">The key is stored encrypted on this PC. Leave blank to use the saved key or DASHSCOPE_API_KEY.</sys:String>
   <sys:String x:Key="Lookup_Config_ClearKey">Clear the saved key</sys:String>

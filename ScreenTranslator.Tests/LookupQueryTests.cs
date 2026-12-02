@@ -1,3 +1,5 @@
+using System.Drawing;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -104,6 +106,9 @@ public sealed class LookupQueryTests
       calls++;
       using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
       Assert.Equal(calls == 2, payload.RootElement.GetProperty("enable_search").GetBoolean());
+      Assert.Equal(calls == 1 ? "qwen3.8-omni-flash" : "primary", payload.RootElement.GetProperty("model").GetString());
+      if (calls == 1)
+        Assert.Equal("text", payload.RootElement.GetProperty("modalities")[0].GetString());
       var content = calls == 1 ? "[[SEARCH]]\n" : "<tool_call>\ninternal\n</tool_call>\n杭州今天有阵雨。\n";
       var data = JsonSerializer.Serialize(new { choices = new[] { new { delta = new { content } } } });
       return new HttpResponseMessage(HttpStatusCode.OK)
@@ -113,13 +118,82 @@ public sealed class LookupQueryTests
     }));
     var lookup = new LookupQueryService(http);
     var progress = new List<string>();
-    var result = await lookup.QueryAsync(CreateTestSettings(), [new LookupInput(null, [1], "image/png")], [],
+    var settings = CreateTestSettings();
+    settings.Model = "primary";
+    settings.QuickModel = "qwen3.8-omni-flash";
+    var result = await lookup.QueryAsync(settings, [new LookupInput(null, [1], "image/png")], [],
       null, "USD", true, progress.Add, CancellationToken.None);
 
     Assert.Equal(2, calls);
     Assert.Equal("杭州今天有阵雨。", result.Summary);
     Assert.Equal(result.Summary, Assert.Single(progress));
     Assert.Empty(result.Details);
+  }
+
+  [Fact]
+  public async Task QuickModelFallsBackToPrimaryIfItIsOutOfQuota()
+  {
+    var models = new List<string?>();
+    using var http = new HttpClient(new Handler(async (request, ct) =>
+    {
+      using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+      models.Add(payload.RootElement.GetProperty("model").GetString());
+      return models.Count == 1
+        ? new HttpResponseMessage(HttpStatusCode.Forbidden)
+        {
+          Content = new StringContent("""{"error":{"code":"insufficient_quota"}}"""),
+        }
+        : new HttpResponseMessage(HttpStatusCode.OK)
+        {
+          Content = new StringContent(EventData("午夜后抵达，+1 表示次日。") + "data: [DONE]\n"),
+        };
+    }));
+    var lookup = new LookupQueryService(http);
+    var settings = CreateTestSettings();
+    settings.Model = "primary";
+    settings.QuickModel = "quick";
+
+    var answer = await lookup.QueryAsync(settings, [new LookupInput("Arrival 06:10 +1")], [],
+      null, "USD", true, _ => { }, CancellationToken.None);
+
+    Assert.Equal(["quick", "primary"], models);
+    Assert.Contains("次日", answer.Summary);
+  }
+
+  [Fact]
+  public async Task AnOrdinaryPlaceNameCannotTriggerAConversion()
+  {
+    using var http = new HttpClient(new Handler(async (request, ct) =>
+    {
+      Assert.Equal(HttpMethod.Post, request.Method);
+      using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+      var systemPrompt = payload.RootElement.GetProperty("messages")[0].GetProperty("content").GetString();
+      Assert.DoesNotContain("[[FX", systemPrompt);
+      return new HttpResponseMessage(HttpStatusCode.OK)
+      {
+        Content = new StringContent(EventData("[[FX EUR 12.50]]\n达累斯萨拉姆是坦桑尼亚的港口城市。") + "data: [DONE]\n"),
+      };
+    }));
+    var lookup = new LookupQueryService(http);
+
+    var answer = await lookup.QueryAsync(CreateTestSettings(), [new LookupInput("Dar es Salaam")], [],
+      null, "USD", true, _ => { }, CancellationToken.None);
+
+    Assert.Equal("达累斯萨拉姆是坦桑尼亚的港口城市。", answer.Summary);
+    Assert.False(answer.CurrencyConverted);
+  }
+
+  [Theory]
+  [InlineData("Dune (2021)", false)]
+  [InlineData("Arrives 06:10 +1", false)]
+  [InlineData("公元1815年", false)]
+  [InlineData("€12.50", true)]
+  [InlineData("880円", true)]
+  [InlineData("50元", true)]
+  [InlineData("Bs. 130", true)]
+  public void CurrencyDetectionIgnoresPlainDatesAndTimesWhileMatchingPrices(string text, bool expected)
+  {
+    Assert.Equal(expected, LookupCurrency.MayContainAmount(text));
   }
 
   [Fact]
@@ -208,7 +282,7 @@ public sealed class LookupQueryTests
   }
 
   [Fact]
-  public async Task MenuSummaryAddsTheConvertedPriceAfterTheDishDescription()
+  public async Task MenuSummaryShowsTheConvertedPriceBeforeTheDishDescription()
   {
     using var http = new HttpClient(new Handler((request, _) =>
     {
@@ -229,20 +303,208 @@ public sealed class LookupQueryTests
     var answer = await lookup.QueryAsync(CreateTestSettings(), [new LookupInput(null, [1], "image/png")], [],
       null, "USD", true, _ => { }, CancellationToken.None);
 
-    Assert.Equal("Pique macho 是牛肉香肠配薯条，≈ 10.92 美元", answer.Summary);
+    Assert.Equal("≈ 10.92 美元，Pique macho 是牛肉香肠配薯条", answer.Summary);
+  }
+
+  [Fact]
+  public async Task MenuFetchesTheRateOnTheMarkerAndShowsThePriceWhileDetailsAreStillStreaming()
+  {
+    const string summary = "Pique macho 是牛肉香肠配薯条。";
+    var marker = EventData("[[FX BOB 130]]");
+    var conclusion = EventData("\n" + summary);
+    var details = EventData("\n这是一道玻利维亚菜。") + "data: [DONE]\n";
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    var ct = timeout.Token;
+    var rateRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var allowRate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var allowSummary = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var allowDetails = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var firstShown = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var priceShown = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var rateRequests = 0;
+
+    using var http = new HttpClient(new Handler(async (request, token) =>
+    {
+      if (request.Method == HttpMethod.Get)
+      {
+        rateRequests++;
+        rateRequested.TrySetResult();
+        await allowRate.Task.WaitAsync(token);
+        return JsonResponse("""{"date":"2026-12-01","base":"BOB","quote":"USD","rate":0.083963}""");
+      }
+
+      return new HttpResponseMessage(HttpStatusCode.OK)
+      {
+        Content = new StreamContent(new PausedReadStream(Encoding.UTF8.GetBytes(marker + conclusion + details),
+          (Encoding.UTF8.GetByteCount(marker), allowSummary.Task),
+          (Encoding.UTF8.GetByteCount(marker + conclusion), allowDetails.Task))),
+      };
+    }));
+    var lookup = new LookupQueryService(http);
+    var query = lookup.QueryAsync(CreateTestSettings(), [new LookupInput(null, [1], "image/png")], [], null, "USD", true,
+      value =>
+      {
+        if (value.Contains("美元"))
+          priceShown.TrySetResult(value);
+        else
+          firstShown.TrySetResult(value);
+      }, ct);
+
+    await rateRequested.Task.WaitAsync(ct);
+    Assert.False(firstShown.Task.IsCompleted);
+    allowSummary.SetResult();
+    Assert.Equal(summary, await firstShown.Task.WaitAsync(ct));
+    allowRate.SetResult();
+    Assert.Equal("≈ 10.92 美元，Pique macho 是牛肉香肠配薯条", await priceShown.Task.WaitAsync(ct));
+    Assert.False(query.IsCompleted);
+    allowDetails.SetResult();
+
+    var answer = await query;
+    Assert.Equal(await priceShown.Task, answer.Summary);
+    Assert.Contains("2026-12-01", answer.Details);
+    Assert.Equal(1, rateRequests);
   }
 
   [Fact]
   public void IncompleteAndCompletedCurrencyMarkersStayOutOfTheBubble()
   {
     const string summary = "Pique macho 是牛肉香肠配薯条。";
-    var partial = QwenLookupClient.ParseAnswer(summary + "\n[[FX BOB", [], onlyCompleteLines: true);
+    var partial = QwenLookupClient.ParseAnswer(summary + "\n[[FX BOB", [], preview: true);
     var complete = QwenLookupClient.ParseAnswer(summary + "\n[[FX BOB 130]]\n这是玻利维亚的菜。", []);
 
     Assert.Equal(summary, partial.Summary);
     Assert.Null(partial.Amount);
     Assert.Equal(new CurrencyAmount("BOB", 130), complete.Amount);
     Assert.Equal("这是玻利维亚的菜。", complete.Details);
+  }
+
+  [Theory]
+  [InlineData(48, 125, true)]
+  [InlineData(30, 125, false)]
+  [InlineData(48, 185, false)]
+  public void LocalMenuPreviewRequiresADominantPriceAndAnAlignedName(int featureHeight, int featureY, bool expected)
+  {
+    var price = LookupMenuPrice.FindFeaturedPrice([
+      ("Pique macho", new RectangleF(20, 120, 275, 57)),
+      ("BOB 130", new RectangleF(520, featureY, 110, featureHeight)),
+      ("Sopa de maní", new RectangleF(20, 240, 202, 30)),
+      ("BOB 35", new RectangleF(520, 240, 75, 30)),
+    ]);
+
+    if (expected)
+    {
+      Assert.Equal(new LookupMenuPrice("Pique macho", new CurrencyAmount("BOB", 130)), price);
+      Assert.True(price!.IsNamedIn("Pique macho：牛肉薯条拼盘。"));
+      Assert.False(price.IsNamedIn("Sopa de maní 是花生汤。"));
+    }
+    else
+    {
+      Assert.Null(price);
+    }
+  }
+
+  [Theory]
+  [InlineData("Carbonara", "€12,50", "EUR", 12.50)]
+  [InlineData("Fish and Chips", "£18.50", "GBP", 18.50)]
+  [InlineData("Bibimbap", "₩12,000", "KRW", 12000)]
+  [InlineData("Paella", "14,90 EUR", "EUR", 14.90)]
+  [InlineData("Burger", "$20", null, 0)]
+  [InlineData("Ramen", "¥880", null, 0)]
+  public void LocalMenuPreviewSupportsUnambiguousCurrencySymbolsAndRejectsAmbiguousOnes(
+    string dish, string priceText, string? expectedCode, double expectedAmount)
+  {
+    var price = LookupMenuPrice.FindFeaturedPrice([
+      (dish, new RectangleF(20, 120, 260, 54)),
+      (priceText, new RectangleF(480, 124, 130, 48)),
+      ("Water", new RectangleF(20, 240, 120, 26)),
+      ("EUR 3", new RectangleF(480, 240, 70, 26)),
+      ("Tea", new RectangleF(20, 280, 100, 26)),
+      ("EUR 4", new RectangleF(480, 280, 70, 26)),
+    ]);
+
+    if (expectedCode is null)
+      Assert.Null(price);
+    else
+      Assert.Equal(new LookupMenuPrice(dish, new CurrencyAmount(expectedCode, (decimal)expectedAmount)), price);
+  }
+
+  [Fact]
+  public async Task LocalMenuPreviewReplacesWithModelAnswerWhenDishDoesNotMatch()
+  {
+    var previewShown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var allowModel = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    var ct = timeout.Token;
+
+    using var http = new HttpClient(new Handler(async (request, token) =>
+    {
+      if (request.Method == HttpMethod.Get)
+        return JsonResponse("""{"date":"2026-12-01","base":"BOB","quote":"USD","rate":0.083963}""");
+
+      await allowModel.Task.WaitAsync(token);
+      return new HttpResponseMessage(HttpStatusCode.OK)
+      {
+        Content = new StringContent(EventData("Sopa de maní 是玻利维亚花生汤。\n") + "data: [DONE]\n", Encoding.UTF8, "text/event-stream"),
+      };
+    }));
+    var lookup = new LookupQueryService(http, (_, _) =>
+      Task.FromResult<LookupMenuPrice?>(new LookupMenuPrice("Pique macho", new CurrencyAmount("BOB", 130))));
+    var progress = new List<string>();
+
+    var query = lookup.QueryAsync(CreateTestSettings(), [new LookupInput(null, [1], "image/png")], [], null, "USD", true,
+      value =>
+      {
+        progress.Add(value);
+        if (value.Contains("Pique macho"))
+          previewShown.TrySetResult();
+      }, ct);
+
+    await previewShown.Task.WaitAsync(ct);
+    allowModel.SetResult();
+    var answer = await query;
+
+    Assert.Equal(["≈ 10.92 美元，Pique macho", "Sopa de maní 是玻利维亚花生汤。"], progress);
+    Assert.Equal("Sopa de maní 是玻利维亚花生汤。", answer.Summary);
+    Assert.False(answer.CurrencyConverted);
+  }
+
+  [Fact]
+  public async Task ModelRateCompletedBeforeSummaryShowsConvertedPriceOnFirstUpdateWithoutFlicker()
+  {
+    var marker = EventData("[[FX JPY 880]]\n");
+    var summary = EventData("Katsu curry 是日式炸猪排咖喱饭。\n") + "data: [DONE]\n";
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    var ct = timeout.Token;
+    var rateCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var allowSummary = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    using var http = new HttpClient(new Handler((request, _) =>
+    {
+      if (request.Method == HttpMethod.Get)
+      {
+        rateCompleted.TrySetResult();
+        return Task.FromResult(JsonResponse("""{"date":"2026-12-02","base":"JPY","quote":"USD","rate":0.0062405}"""));
+      }
+
+      return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+      {
+        Content = new StreamContent(new PausedReadStream(Encoding.UTF8.GetBytes(marker + summary),
+          (Encoding.UTF8.GetByteCount(marker), allowSummary.Task))),
+      });
+    }));
+    var lookup = new LookupQueryService(http, (_, _) => Task.FromResult<LookupMenuPrice?>(null));
+    var progress = new List<string>();
+
+    var query = lookup.QueryAsync(CreateTestSettings(), [new LookupInput(null, [1], "image/png")], [], null, "USD", true,
+      progress.Add, ct);
+
+    await rateCompleted.Task.WaitAsync(ct);
+    await Task.Delay(30, ct);
+    allowSummary.SetResult();
+    var answer = await query;
+
+    Assert.Equal("≈ 5.49 美元，Katsu curry 是日式炸猪排咖喱饭", answer.Summary);
+    Assert.Equal([answer.Summary], progress);
   }
 
   private static LookupSettings CreateTestSettings() => new()
@@ -252,6 +514,26 @@ public sealed class LookupQueryTests
 
   private static HttpResponseMessage JsonResponse(string json) =>
     new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+
+  private static string EventData(string content) =>
+    $"data: {JsonSerializer.Serialize(new { choices = new[] { new { delta = new { content } } } })}\n\n";
+
+  private sealed class PausedReadStream(byte[] content, params (int Offset, Task Ready)[] pauses) : MemoryStream(content)
+  {
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+    {
+      foreach (var (offset, ready) in pauses)
+      {
+        if (Position < offset)
+        {
+          buffer = buffer[..Math.Min(buffer.Length, offset - (int)Position)];
+          break;
+        }
+        await ready.WaitAsync(ct);
+      }
+      return await base.ReadAsync(buffer, ct);
+    }
+  }
 
   private sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
   {

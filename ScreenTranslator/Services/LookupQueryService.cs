@@ -9,17 +9,22 @@ internal sealed class LookupQueryService
   private static readonly HttpClient SharedClient = new(new SocketsHttpHandler
   {
     PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+    PooledConnectionIdleTimeout = TimeSpan.FromMinutes(3),
     AllowAutoRedirect = false,
     AutomaticDecompression = System.Net.DecompressionMethods.All,
   });
 
   private readonly QwenLookupClient _qwen;
   private readonly LookupExchangeRates _rates;
+  private readonly Func<byte[], CancellationToken, Task<LookupMenuPrice?>> _readMenuPrice;
 
-  internal LookupQueryService(HttpClient? client = null)
+  internal LookupQueryService(
+    HttpClient? client = null,
+    Func<byte[], CancellationToken, Task<LookupMenuPrice?>>? readMenuPrice = null)
   {
     _qwen = new QwenLookupClient(client ?? SharedClient);
     _rates = new LookupExchangeRates(client ?? SharedClient);
+    _readMenuPrice = readMenuPrice ?? LookupMenuPrice.ReadAsync;
   }
 
   internal void ValidateVoiceConfiguration(LookupSettings settings) => _qwen.ValidateConfiguration(settings);
@@ -37,26 +42,172 @@ internal sealed class LookupQueryService
     {
       var summary = AmountText(literalAmount.Amount, literalAmount.Code, chinese);
       showSummary(summary);
-      return await ConvertAsync(
-        new LookupAnswer(summary, LookupCurrency.Describe(literalAmount.Code, chinese)),
-        literalAmount, target, chinese, ct).ConfigureAwait(false);
+      var rate = literalAmount.Code == target
+        ? null
+        : await _rates.GetAsync(literalAmount.Code, target, ct).ConfigureAwait(false);
+      return AddConversion(new LookupAnswer(summary, LookupCurrency.Describe(literalAmount.Code, chinese)),
+        literalAmount, target, chinese, rate);
     }
 
-    var modelAnswer = await _qwen.AnswerAsync(settings, inputs, previousTurns, question, target, chinese, showSummary, ct)
-      .ConfigureAwait(false);
-    var answer = new LookupAnswer(modelAnswer.Summary, modelAnswer.Details, modelAnswer.Sources);
-    return modelAnswer.Amount is null
-      ? answer
-      : await ConvertAsync(answer, modelAnswer.Amount, target, chinese, ct).ConfigureAwait(false);
+    using var rateLifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+    var workToken = rateLifetime.Token;
+    var progressGate = new object();
+    var quotes = new Dictionary<string, Task<LookupRate?>>(StringComparer.Ordinal);
+    var summaryReady = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+    (LookupMenuPrice Price, LookupRate Rate)? recognizedPrice = null;
+    (CurrencyAmount Amount, LookupRate Rate)? modelRate = null;
+    CurrencyAmount? reportedAmount = null;
+    string? lastShown = null;
+    Task<LookupRate?>? conversion = null;
+    var localPreview = question is null && inputs is [{ Image: { } image }]
+      ? Task.Run(() => ShowMenuPriceAsync(image), workToken)
+      : Task.CompletedTask;
+
+    try
+    {
+      var modelAnswer = await _qwen.AnswerAsync(settings, inputs, previousTurns, question, target, chinese,
+        ShowModelSummary, StartModelConversion, ct).ConfigureAwait(false);
+
+      var answer = new LookupAnswer(modelAnswer.Summary, modelAnswer.Details, modelAnswer.Sources);
+      if (modelAnswer.Amount is { } amount)
+      {
+        var rate = conversion is null ? null : await conversion.ConfigureAwait(false);
+        return AddConversion(answer, amount, target, chinese, rate);
+      }
+
+      lock (progressGate)
+      {
+        return recognizedPrice is { } local && local.Price.IsNamedIn(answer.Summary)
+          ? AddConversion(answer, local.Price.Amount, target, chinese, local.Rate)
+          : answer;
+      }
+    }
+    catch (Exception ex) when (!ct.IsCancellationRequested &&
+      ex is (LookupException or HttpRequestException or OperationCanceledException))
+    {
+      lock (progressGate)
+      {
+        if (recognizedPrice is { } local)
+        {
+          var summary = summaryReady.Task.IsCompletedSuccessfully ? summaryReady.Task.Result : local.Price.Label;
+          if (MatchesMenuPrice(summary, local.Price))
+            return AddConversion(new LookupAnswer(summary), local.Price.Amount, target, chinese, local.Rate);
+        }
+      }
+      throw;
+    }
+    finally
+    {
+      rateLifetime.Cancel();
+      try
+      {
+        await Task.WhenAll(localPreview, conversion ?? Task.CompletedTask).ConfigureAwait(false);
+      }
+      catch (OperationCanceledException) when (workToken.IsCancellationRequested)
+      {
+      }
+    }
+
+    void ShowModelSummary(string summary)
+    {
+      lock (progressGate)
+      {
+        if (modelRate is { } fetched && reportedAmount == fetched.Amount)
+          ShowIfChanged(AddConversion(new LookupAnswer(summary), fetched.Amount, target, chinese, fetched.Rate).Summary);
+        else if (recognizedPrice is { } local && MatchesMenuPrice(summary, local.Price))
+          ShowIfChanged(AddConversion(new LookupAnswer(summary), local.Price.Amount, target, chinese, local.Rate).Summary);
+        else
+          ShowIfChanged(summary);
+        summaryReady.TrySetResult(summary);
+      }
+    }
+
+    void StartModelConversion(CurrencyAmount amount)
+    {
+      lock (progressGate)
+      {
+        if (reportedAmount != amount)
+          modelRate = null;
+        reportedAmount = amount;
+        conversion = amount.Code == target ? null : FetchAndShowPriceAsync(amount);
+      }
+    }
+
+    async Task ShowMenuPriceAsync(byte[] image)
+    {
+      var price = await _readMenuPrice(image, workToken).ConfigureAwait(false);
+      if (price is null || price.Amount.Code == target)
+        return;
+
+      var rate = await GetQuoteAsync(price.Amount.Code).ConfigureAwait(false);
+      if (rate is null)
+        return;
+
+      lock (progressGate)
+      {
+        recognizedPrice = (price, rate);
+        if (summaryReady.Task.IsCompletedSuccessfully)
+        {
+          var summary = summaryReady.Task.Result;
+          if (MatchesMenuPrice(summary, price))
+            ShowIfChanged(AddConversion(new LookupAnswer(summary), price.Amount, target, chinese, rate).Summary);
+        }
+        else if (reportedAmount is null || reportedAmount == price.Amount)
+        {
+          ShowIfChanged(AddConversion(new LookupAnswer(price.Label), price.Amount, target, chinese, rate).Summary);
+        }
+      }
+    }
+
+    async Task<LookupRate?> FetchAndShowPriceAsync(CurrencyAmount amount)
+    {
+      var rate = await GetQuoteAsync(amount.Code).ConfigureAwait(false);
+      if (rate is not null)
+      {
+        lock (progressGate)
+        {
+          if (reportedAmount == amount)
+            modelRate = (amount, rate);
+        }
+        var summary = await summaryReady.Task.WaitAsync(workToken).ConfigureAwait(false);
+        lock (progressGate)
+        {
+          if (reportedAmount == amount)
+            ShowIfChanged(AddConversion(new LookupAnswer(summary), amount, target, chinese, rate).Summary);
+        }
+      }
+      return rate;
+    }
+
+    Task<LookupRate?> GetQuoteAsync(string code)
+    {
+      lock (progressGate)
+      {
+        if (!quotes.TryGetValue(code, out var quote))
+          quotes.Add(code, quote = _rates.GetAsync(code, target, workToken));
+        return quote;
+      }
+    }
+
+    bool MatchesMenuPrice(string summary, LookupMenuPrice local) =>
+      reportedAmount is null ? local.IsNamedIn(summary) : reportedAmount == local.Amount;
+
+    void ShowIfChanged(string summary)
+    {
+      if (!workToken.IsCancellationRequested && summary != lastShown)
+      {
+        lastShown = summary;
+        showSummary(summary);
+      }
+    }
   }
 
-  private async Task<LookupAnswer> ConvertAsync(
-    LookupAnswer answer, CurrencyAmount amount, string target, bool chinese, CancellationToken ct)
+  private static LookupAnswer AddConversion(
+    LookupAnswer answer, CurrencyAmount amount, string target, bool chinese, LookupRate? quote)
   {
     if (amount.Code == target)
       return answer with { CurrencyConverted = true };
 
-    var quote = await _rates.GetAsync(amount.Code, target, ct).ConfigureAwait(false);
     if (quote is null)
     {
       var note = chinese ? "暂时查不到这组货币的汇率。" : "The exchange rate is currently unavailable.";
@@ -71,7 +222,7 @@ internal sealed class LookupQueryService
     var conversion = $"{from} {estimate}";
     var separator = chinese ? "，" : " · ";
     var subject = answer.Summary.TrimEnd('。', '.', '，', ',', '；', ';', ' ', '：', ':');
-    var summary = subject.Equals(from, StringComparison.Ordinal) ? conversion : subject + separator + estimate;
+    var summary = subject.Equals(from, StringComparison.Ordinal) ? conversion : estimate + separator + subject;
     var rate = quote.Rate.ToString("G29", CultureInfo.InvariantCulture);
     var detail = $"{conversion}\n1 {amount.Code} = {rate} {target} ({quote.Date:yyyy-MM-dd})";
     return new LookupAnswer(
