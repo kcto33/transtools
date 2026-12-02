@@ -34,7 +34,8 @@ public partial class App : System.Windows.Application
 
     ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
-    _settings = new Services.SettingsService();
+    var settingsPath = e.Args is ["--settings-file", var path] ? path : null;
+    _settings = new Services.SettingsService(settingsPath);
     _settings.Load();
 
     // Initialize localization

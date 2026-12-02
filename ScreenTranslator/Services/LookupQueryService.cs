@@ -65,12 +65,13 @@ internal sealed class LookupQueryService
 
     var from = AmountText(amount.Amount, amount.Code, chinese);
     var value = amount.Amount * quote.Rate;
-    var formatted = value is > 0 and < 0.000001m
+    var estimate = value is > 0 and < 0.000001m
       ? $"< 0.000001 {LookupCurrency.GetName(target, chinese)}"
-      : AmountText(value, target, chinese, round: true);
-    var conversion = $"{from} ≈ {formatted}";
+      : $"≈ {AmountText(value, target, chinese, round: true)}";
+    var conversion = $"{from} {estimate}";
     var separator = chinese ? "，" : " · ";
-    var summary = answer.Summary.Equals(from, StringComparison.Ordinal) ? conversion : answer.Summary + separator + $"≈ {formatted}";
+    var subject = answer.Summary.TrimEnd('。', '.', '，', ',', '；', ';', ' ', '：', ':');
+    var summary = subject.Equals(from, StringComparison.Ordinal) ? conversion : subject + separator + estimate;
     var rate = quote.Rate.ToString("G29", CultureInfo.InvariantCulture);
     var detail = $"{conversion}\n1 {amount.Code} = {rate} {target} ({quote.Date:yyyy-MM-dd})";
     return new LookupAnswer(

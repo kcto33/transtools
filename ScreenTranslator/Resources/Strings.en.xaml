@@ -8,6 +8,7 @@
   <sys:String x:Key="Lookup_Config_Provider">Qwen API</sys:String>
   <sys:String x:Key="Lookup_Config_Endpoint">API endpoint</sys:String>
   <sys:String x:Key="Lookup_Config_Model">Vision model</sys:String>
+  <sys:String x:Key="Lookup_Config_SpeechModel">Speech transcription model</sys:String>
   <sys:String x:Key="Lookup_Config_KeyHint">The key is stored encrypted on this PC. Leave blank to use the saved key or DASHSCOPE_API_KEY.</sys:String>
   <sys:String x:Key="Lookup_Config_ClearKey">Clear the saved key</sys:String>
   <sys:String x:Key="Lookup_Config_Hotkey">Look up text or a screen region</sys:String>
@@ -33,6 +34,7 @@
   <sys:String x:Key="Lookup_KeyRequired">Enter your Qwen API key in Lookup Anything settings.</sys:String>
   <sys:String x:Key="Lookup_InvalidKey">Qwen authorization failed. Check the key, region, and model permissions.</sys:String>
   <sys:String x:Key="Lookup_RateLimited">Qwen is rate-limiting requests. Try again shortly.</sys:String>
+  <sys:String x:Key="Lookup_QuotaUnavailable">Qwen quota is unavailable for this model. Check Model Studio billing and quota settings.</sys:String>
   <sys:String x:Key="Lookup_CheckModel">Check the Qwen endpoint and model. Screen lookups require image input support.</sys:String>
   <sys:String x:Key="Lookup_RequestFailed">The lookup failed. Check the Qwen service and your connection.</sys:String>
   <sys:String x:Key="Lookup_TimedOut">The lookup timed out. Try again.</sys:String>

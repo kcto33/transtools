@@ -8,6 +8,7 @@
   <sys:String x:Key="Lookup_Config_Provider">千问 API</sys:String>
   <sys:String x:Key="Lookup_Config_Endpoint">接口地址</sys:String>
   <sys:String x:Key="Lookup_Config_Model">视觉模型</sys:String>
+  <sys:String x:Key="Lookup_Config_SpeechModel">语音转写模型</sys:String>
   <sys:String x:Key="Lookup_Config_KeyHint">密钥加密保存在本机。留空时沿用已保存的密钥或 DASHSCOPE_API_KEY 环境变量。</sys:String>
   <sys:String x:Key="Lookup_Config_ClearKey">清除已保存的密钥</sys:String>
   <sys:String x:Key="Lookup_Config_Hotkey">划词或截图查询</sys:String>
@@ -33,6 +34,7 @@
   <sys:String x:Key="Lookup_KeyRequired">请先在万物查询设置中填写千问 API Key。</sys:String>
   <sys:String x:Key="Lookup_InvalidKey">千问授权失败，请检查密钥、地区和模型权限。</sys:String>
   <sys:String x:Key="Lookup_RateLimited">千问暂时限流，请稍后再试。</sys:String>
+  <sys:String x:Key="Lookup_QuotaUnavailable">该千问模型的可用额度不足，请在百炼查看额度和计费状态。</sys:String>
   <sys:String x:Key="Lookup_CheckModel">请检查千问接口地址和模型，截图查询需要支持图片输入。</sys:String>
   <sys:String x:Key="Lookup_RequestFailed">查询失败，请检查千问服务和网络后重试。</sys:String>
   <sys:String x:Key="Lookup_TimedOut">查询超时，请重试。</sys:String>

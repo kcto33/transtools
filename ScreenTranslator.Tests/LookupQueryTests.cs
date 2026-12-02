@@ -56,6 +56,7 @@ public sealed class LookupQueryTests
       using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
       var body = payload.RootElement;
       Assert.False(body.GetProperty("enable_thinking").GetBoolean());
+      Assert.False(body.GetProperty("enable_search").GetBoolean());
       Assert.True(body.GetProperty("stream").GetBoolean());
       var content = body.GetProperty("messages")[1].GetProperty("content").EnumerateArray().ToArray();
       var images = content.Where(item => item.GetProperty("type").GetString() == "image_url")
@@ -95,6 +96,48 @@ public sealed class LookupQueryTests
   }
 
   [Fact]
+  public async Task VisualLookupEnablesSearchOnlyWhenTheModelNeedsCurrentInformation()
+  {
+    var calls = 0;
+    using var http = new HttpClient(new Handler(async (request, ct) =>
+    {
+      calls++;
+      using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+      Assert.Equal(calls == 2, payload.RootElement.GetProperty("enable_search").GetBoolean());
+      var content = calls == 1 ? "[[SEARCH]]\n" : "<tool_call>\ninternal\n</tool_call>\n杭州今天有阵雨。\n";
+      var data = JsonSerializer.Serialize(new { choices = new[] { new { delta = new { content } } } });
+      return new HttpResponseMessage(HttpStatusCode.OK)
+      {
+        Content = new StringContent($"data: {data}\n\ndata: [DONE]\n", Encoding.UTF8, "text/event-stream"),
+      };
+    }));
+    var lookup = new LookupQueryService(http);
+    var progress = new List<string>();
+    var result = await lookup.QueryAsync(CreateTestSettings(), [new LookupInput(null, [1], "image/png")], [],
+      null, "USD", true, progress.Add, CancellationToken.None);
+
+    Assert.Equal(2, calls);
+    Assert.Equal("杭州今天有阵雨。", result.Summary);
+    Assert.Equal(result.Summary, Assert.Single(progress));
+    Assert.Empty(result.Details);
+  }
+
+  [Fact]
+  public async Task QuotaExhaustionIsReportedSeparatelyFromAnInvalidKey()
+  {
+    using var http = new HttpClient(new Handler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)
+    {
+      Content = new StringContent("""{"error":{"code":"insufficient_quota","message":"Free quota exhausted."}}"""),
+    })));
+    var lookup = new LookupQueryService(http);
+
+    var error = await Assert.ThrowsAsync<LookupException>(() => lookup.QueryAsync(CreateTestSettings(),
+      [new LookupInput("Mercury")], [], null, "USD", true, _ => { }, CancellationToken.None));
+
+    Assert.Equal("Lookup_QuotaUnavailable", error.MessageKey);
+  }
+
+  [Fact]
   public async Task VoiceUsesTheAsrEndpointAndNormalizesTheTranscription()
   {
     using var http = new HttpClient(new Handler(async (request, ct) =>
@@ -130,6 +173,63 @@ public sealed class LookupQueryTests
     LookupCurrency.ObservePreference(settings, "CNY");
     Assert.Equal("CNY", settings.PreferredCurrency);
     Assert.Null(settings.PendingCurrency);
+  }
+
+  [Fact]
+  public async Task ConfiguredOmniModelReadsAnAudioTranscriptFromItsTextStream()
+  {
+    using var http = new HttpClient(new Handler(async (request, ct) =>
+    {
+      using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+      var root = payload.RootElement;
+      Assert.Equal("qwen3.8-omni-flash", root.GetProperty("model").GetString());
+      Assert.True(root.GetProperty("stream").GetBoolean());
+      Assert.False(root.GetProperty("enable_thinking").GetBoolean());
+      Assert.Equal("text", root.GetProperty("modalities")[0].GetString());
+      Assert.Equal("input_audio", root.GetProperty("messages")[0].GetProperty("content")[0].GetProperty("type").GetString());
+      return new HttpResponseMessage(HttpStatusCode.OK)
+      {
+        Content = new StringContent(
+          """
+          data: {"choices":[{"delta":{"content":"这道招牌菜"}}]}
+
+          data: {"choices":[{"delta":{"content":"有什么配料？"}}]}
+
+          data: [DONE]
+          """, Encoding.UTF8, "text/event-stream"),
+      };
+    }));
+
+    var settings = CreateTestSettings();
+    settings.SpeechModel = "qwen3.8-omni-flash";
+    var service = new LookupQueryService(http);
+    var question = await service.TranscribeAsync(settings, "RIFF"u8.ToArray(), CancellationToken.None);
+    Assert.Equal("这道招牌菜有什么配料？", question);
+  }
+
+  [Fact]
+  public async Task MenuSummaryAddsTheConvertedPriceAfterTheDishDescription()
+  {
+    using var http = new HttpClient(new Handler((request, _) =>
+    {
+      if (request.Method == HttpMethod.Get)
+        return Task.FromResult(JsonResponse("""{"date":"2026-12-01","base":"BOB","quote":"USD","rate":0.083963}"""));
+
+      return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+      {
+        Content = new StringContent(
+          """
+          data: {"choices":[{"delta":{"content":"Pique macho 是牛肉香肠配薯条。\n[[FX BOB 130]]"}}]}
+
+          data: [DONE]
+          """, Encoding.UTF8, "text/event-stream"),
+      });
+    }));
+    var lookup = new LookupQueryService(http);
+    var answer = await lookup.QueryAsync(CreateTestSettings(), [new LookupInput(null, [1], "image/png")], [],
+      null, "USD", true, _ => { }, CancellationToken.None);
+
+    Assert.Equal("Pique macho 是牛肉香肠配薯条，≈ 10.92 美元", answer.Summary);
   }
 
   [Fact]

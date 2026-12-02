@@ -849,6 +849,7 @@ public partial class SettingsWindow : Window
     LookupVoiceHotkeyText.Text = LookupSettings.GetHotkey(lookup.VoiceHotkey, LookupSettings.DefaultVoiceHotkey);
     LookupEndpointText.Text = string.IsNullOrWhiteSpace(lookup.Endpoint) ? LookupSettings.DefaultEndpoint : lookup.Endpoint;
     LookupModelText.Text = string.IsNullOrWhiteSpace(lookup.Model) ? LookupSettings.DefaultModel : lookup.Model;
+    LookupSpeechModelText.Text = string.IsNullOrWhiteSpace(lookup.SpeechModel) ? LookupSettings.DefaultSpeechModel : lookup.SpeechModel;
     LookupKeyPassword.Password = string.Empty;
     ClearLookupKey.IsChecked = false;
     ClearLookupKey.Visibility = string.IsNullOrWhiteSpace(lookup.KeyProtected) ? Visibility.Collapsed : Visibility.Visible;
@@ -943,6 +944,9 @@ public partial class SettingsWindow : Window
     lookup.VoiceHotkey = voiceHotkey;
     lookup.Endpoint = lookupEndpoint;
     lookup.Model = string.IsNullOrWhiteSpace(LookupModelText.Text) ? LookupSettings.DefaultModel : LookupModelText.Text.Trim();
+    lookup.SpeechModel = string.IsNullOrWhiteSpace(LookupSpeechModelText.Text)
+      ? LookupSettings.DefaultSpeechModel
+      : LookupSpeechModelText.Text.Trim();
     lookup.KeyProtected = lookupKey;
     lookup.FontSize = LookupFontSize.Value;
     lookup.Padding = LookupPadding.Value;
@@ -1111,7 +1115,10 @@ public partial class SettingsWindow : Window
     var exePath = Environment.ProcessPath;
     if (!string.IsNullOrWhiteSpace(exePath))
     {
-      System.Diagnostics.Process.Start(exePath);
+      var launch = new System.Diagnostics.ProcessStartInfo(exePath);
+      foreach (var arg in Environment.GetCommandLineArgs().Skip(1))
+        launch.ArgumentList.Add(arg);
+      System.Diagnostics.Process.Start(launch)?.Dispose();
       System.Windows.Application.Current.Shutdown();
     }
   }

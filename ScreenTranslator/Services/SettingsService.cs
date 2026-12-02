@@ -17,10 +17,20 @@ public sealed class SettingsService
   public AppSettings Settings { get; private set; } = new();
 
   public string SettingsPath { get; }
-  private string LegacySettingsPath { get; }
+  private string? LegacySettingsPath { get; }
 
-  public SettingsService()
+  public SettingsService() : this(null)
   {
+  }
+
+  internal SettingsService(string? settingsPath)
+  {
+    if (!string.IsNullOrWhiteSpace(settingsPath))
+    {
+      SettingsPath = Path.GetFullPath(settingsPath);
+      return;
+    }
+
     var appDataPath = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
     SettingsPath = Path.Combine(appDataPath, AppFolderName, "settings.json");
     LegacySettingsPath = Path.Combine(appDataPath, LegacyAppFolderName, "settings.json");
@@ -94,7 +104,7 @@ public sealed class SettingsService
     if (File.Exists(SettingsPath))
       return SettingsPath;
 
-    if (File.Exists(LegacySettingsPath))
+    if (LegacySettingsPath is not null && File.Exists(LegacySettingsPath))
       return LegacySettingsPath;
 
     return null;
