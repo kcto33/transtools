@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using ScreenTranslator.Interop;
 using ScreenTranslator.Models;
 using ScreenTranslator.Services;
@@ -10,6 +11,10 @@ using ScreenTranslator.Windows;
 using Xunit;
 using Screen = System.Windows.Forms.Screen;
 using WpfButton = System.Windows.Controls.Button;
+using WpfMouse = System.Windows.Input.Mouse;
+using WpfMouseButton = System.Windows.Input.MouseButton;
+using WpfMouseButtonEventArgs = System.Windows.Input.MouseButtonEventArgs;
+using WpfMouseEventArgs = System.Windows.Input.MouseEventArgs;
 using WpfScrollViewer = System.Windows.Controls.ScrollViewer;
 using WpfTextBlock = System.Windows.Controls.TextBlock;
 
@@ -53,6 +58,110 @@ public sealed class LookupWindowTests
     ToggleDetails(bubble);
     Assert.Equal(Visibility.Collapsed, details.Visibility);
   });
+
+  [Fact]
+  public async Task VoiceStartsOnThePressAndSendsOnlyOnceOnRelease()
+  {
+    var holds = new List<Task<bool>>();
+    await WithBubbleAsync(bubble =>
+    {
+      var button = (WpfButton)bubble.FindName("VoiceButton");
+      bubble.VoiceHoldStarted += holds.Add;
+
+      button.RaiseEvent(new RoutedEventArgs(WpfButton.ClickEvent));
+      Assert.Empty(holds);
+      Assert.True(RaiseVoiceButtonEvent(button, UIElement.PreviewMouseLeftButtonDownEvent).Handled);
+      var hold = Assert.Single(holds);
+      Assert.False(hold.IsCompleted);
+      RaiseVoiceButtonEvent(button, UIElement.PreviewMouseLeftButtonDownEvent);
+      Assert.Single(holds);
+
+      Assert.True(RaiseVoiceButtonEvent(button, UIElement.PreviewMouseLeftButtonUpEvent).Handled);
+      Assert.True(hold.IsCompletedSuccessfully);
+    });
+
+    Assert.True(await Assert.Single(holds).WaitAsync(TimeSpan.FromSeconds(2)));
+  }
+
+  [Fact]
+  public async Task VoiceHoldIsCanceledOnCaptureLossOrBubbleClose()
+  {
+    var holds = new List<Task<bool>>();
+    await WithBubbleAsync(bubble =>
+    {
+      var button = (WpfButton)bubble.FindName("VoiceButton");
+      bubble.VoiceHoldStarted += holds.Add;
+      RaiseVoiceButtonEvent(button, UIElement.PreviewMouseLeftButtonDownEvent);
+      button.RaiseEvent(new WpfMouseEventArgs(WpfMouse.PrimaryDevice, 0) { RoutedEvent = WpfMouse.LostMouseCaptureEvent });
+      RaiseVoiceButtonEvent(button, UIElement.PreviewMouseLeftButtonUpEvent);
+      RaiseVoiceButtonEvent(button, UIElement.PreviewMouseLeftButtonDownEvent);
+    });
+
+    Assert.Equal(2, holds.Count);
+    Assert.False(await holds[0].WaitAsync(TimeSpan.FromSeconds(2)));
+    Assert.False(await holds[1].WaitAsync(TimeSpan.FromSeconds(2)));
+  }
+
+  [Fact]
+  public Task OnlyAnOutsideMouseDownDismissesTheBubble() => WithBubbleAsync(bubble =>
+  {
+    var otherWindow = new IntPtr(1);
+    bubble.ShowAt(TestAnchor());
+    var bubbleWindow = new WindowInteropHelper(bubble).Handle;
+
+    bubble.ObserveMouseInput(NativeMethods.WM_LBUTTONDOWN, bubbleWindow);
+    bubble.ObserveMouseInput(0x0200, otherWindow); // Mouse move
+    bubble.ObserveMouseInput(0x0202, otherWindow); // Mouse up
+    DrainDispatcher(bubble);
+    Assert.True(bubble.IsVisible);
+
+    bubble.ObserveMouseInput(NativeMethods.WM_RBUTTONDOWN, otherWindow);
+    DrainDispatcher(bubble);
+    Assert.False(bubble.IsVisible);
+  }, () => new IntPtr(1));
+
+  [Fact]
+  public Task ARealForegroundChangeDismissesTheNonactivatingBubble()
+  {
+    var foreground = new IntPtr(1);
+    return WithBubbleAsync(bubble =>
+    {
+      bubble.ShowAt(TestAnchor());
+      foreground = IntPtr.Zero;
+      bubble.CheckForegroundWindow();
+      Assert.True(bubble.IsVisible);
+
+      foreground = new IntPtr(2);
+      bubble.CheckForegroundWindow();
+      Assert.False(bubble.IsVisible);
+    }, () => foreground);
+  }
+
+  [Fact]
+  public Task SupplementalSelectionHideDiscardsQueuedDismissalsAndResetsTheForeground()
+  {
+    var foreground = new IntPtr(1);
+    return WithBubbleAsync(bubble =>
+    {
+      var closed = false;
+      bubble.Closed += (_, _) => closed = true;
+      bubble.ShowAt(TestAnchor());
+      bubble.ObserveMouseInput(NativeMethods.WM_LBUTTONDOWN, new IntPtr(2));
+      bubble.Hide();
+
+      foreground = new IntPtr(2);
+      bubble.CheckForegroundWindow();
+      Assert.False(closed);
+      bubble.ShowAt(TestAnchor());
+      bubble.CheckForegroundWindow();
+      DrainDispatcher(bubble);
+      Assert.True(bubble.IsVisible);
+
+      foreground = new IntPtr(3);
+      bubble.CheckForegroundWindow();
+      Assert.True(closed);
+    }, () => foreground);
+  }
 
   [Fact]
   public void ClampToWorkingAreaKeepsInBoundsPositionAndClampsOverflow()
@@ -127,21 +236,40 @@ public sealed class LookupWindowTests
   private static void ToggleDetails(LookupBubbleWindow bubble) =>
     ((WpfButton)bubble.FindName("SummaryButton")).RaiseEvent(new RoutedEventArgs(WpfButton.ClickEvent));
 
-  private static Task WithBubbleAsync(Action<LookupBubbleWindow> check)
+  private static WpfMouseButtonEventArgs RaiseVoiceButtonEvent(WpfButton button, RoutedEvent routedEvent)
+  {
+    var args = new WpfMouseButtonEventArgs(WpfMouse.PrimaryDevice, 0, WpfMouseButton.Left) { RoutedEvent = routedEvent };
+    button.RaiseEvent(args);
+    return args;
+  }
+
+  private static Rectangle TestAnchor()
+  {
+    var work = Screen.PrimaryScreen!.WorkingArea;
+    return new Rectangle(work.Left + work.Width / 3, work.Top + work.Height / 3, 16, 16);
+  }
+
+  private static void DrainDispatcher(LookupBubbleWindow bubble) =>
+    bubble.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+
+  private static Task WithBubbleAsync(Action<LookupBubbleWindow> check, Func<IntPtr>? getForegroundWindow = null)
   {
     var complete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var thread = new Thread(() =>
     {
       try
       {
-        var bubble = new LookupBubbleWindow(new LookupSettings(), new BubbleSettings());
+        var bubble = new LookupBubbleWindow(new LookupSettings(), new BubbleSettings(), getForegroundWindow);
+        var closed = false;
+        bubble.Closed += (_, _) => closed = true;
         try
         {
           check(bubble);
         }
         finally
         {
-          bubble.Close();
+          if (!closed)
+            bubble.Close();
         }
         complete.SetResult();
       }

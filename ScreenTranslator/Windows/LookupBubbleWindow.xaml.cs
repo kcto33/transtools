@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Interop;
@@ -13,6 +14,8 @@ using WinSize = System.Drawing.Size;
 using WpfButton = System.Windows.Controls.Button;
 using WpfBrush = System.Windows.Media.Brush;
 using WpfBrushConverter = System.Windows.Media.BrushConverter;
+using WpfMouseButtonEventArgs = System.Windows.Input.MouseButtonEventArgs;
+using WpfMouseEventArgs = System.Windows.Input.MouseEventArgs;
 using WpfTextElement = System.Windows.Documents.TextElement;
 
 namespace ScreenTranslator.Windows;
@@ -21,10 +24,17 @@ public sealed partial class LookupBubbleWindow : Window
 {
   private readonly DispatcherTimer _dismissTimer;
   private readonly DispatcherTimer _hoverLeaveTimer;
+  private readonly DispatcherTimer _voiceReleaseTimer;
+  private readonly DispatcherTimer _foregroundTimer;
+  private readonly Func<IntPtr> _getForegroundWindow;
   private readonly double _configuredWidth;
   private WinRect _anchor;
   private WinPoint _placedPos;
   private IntPtr _hwnd;
+  private IntPtr _foregroundWindow;
+  private IntPtr _mouseHook;
+  private NativeMethods.LowLevelMouseProc? _mouseHookProc;
+  private int _visibilityVersion;
   private bool _placed;
   private bool _placing;
   private bool _hoverVisible;
@@ -32,15 +42,18 @@ public sealed partial class LookupBubbleWindow : Window
   private bool _queryRunning;
   private bool _selecting;
   private bool _recording;
+  private int _voiceMouseKey;
   private string? _voiceStatus;
+  private TaskCompletionSource<bool>? _voiceHold;
   private LookupAnswer _answer = new("…");
 
   internal event EventHandler? AddSelectionRequested;
-  internal event EventHandler? VoiceRequested;
+  internal event Action<Task<bool>>? VoiceHoldStarted;
 
-  internal LookupBubbleWindow(LookupSettings settings, BubbleSettings? appearance)
+  internal LookupBubbleWindow(LookupSettings settings, BubbleSettings? appearance, Func<IntPtr>? getForegroundWindow = null)
   {
     InitializeComponent();
+    _getForegroundWindow = getForegroundWindow ?? NativeMethods.GetForegroundWindow;
     appearance ??= new BubbleSettings();
     _configuredWidth = Clamp(settings.MaxWidth, 200, 640, 350);
     Chrome.Padding = new Thickness(Clamp(settings.Padding, 4, 24, 10));
@@ -58,12 +71,25 @@ public sealed partial class LookupBubbleWindow : Window
     _dismissTimer.Tick += (_, _) => Close();
     _hoverLeaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
     _hoverLeaveTimer.Tick += OnHoverLeaveTimerTick;
+    _voiceReleaseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(35) };
+    _voiceReleaseTimer.Tick += OnVoiceReleaseTimerTick;
+    _foregroundTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+    _foregroundTimer.Tick += (_, _) => CheckForegroundWindow();
     MouseEnter += OnBubbleMouseEnter;
     MouseLeave += OnBubbleMouseLeave;
     SizeChanged += (_, _) => Place(reanchor: false);
     DpiChanged += (_, _) => Dispatcher.BeginInvoke(new Action(() => Place(reanchor: false)));
     IsVisibleChanged += (_, _) =>
     {
+      if (!IsVisible)
+      {
+        StopDismissalMonitoring();
+        FinishVoiceHold(send: false);
+      }
+      else if (!_placing)
+      {
+        StartDismissalMonitoring();
+      }
       if (!_placing)
         Refresh();
     };
@@ -89,6 +115,7 @@ public sealed partial class LookupBubbleWindow : Window
       _placing = false;
       Place(reanchor: true);
       Opacity = 1;
+      StartDismissalMonitoring();
       Refresh();
       return;
     }
@@ -137,10 +164,76 @@ public sealed partial class LookupBubbleWindow : Window
 
   protected override void OnClosed(EventArgs e)
   {
+    StopDismissalMonitoring();
+    FinishVoiceHold(send: false);
     _dismissTimer.Stop();
     _hoverLeaveTimer.Stop();
     base.OnClosed(e);
   }
+
+  private void StartDismissalMonitoring()
+  {
+    if (_foregroundTimer.IsEnabled)
+      return;
+
+    // A no-activate bubble observes the host window instead of owning keyboard focus.
+    _foregroundWindow = _getForegroundWindow();
+    _mouseHookProc = LowLevelMouseHook;
+    _mouseHook = NativeMethods.SetWindowsHookEx(NativeMethods.WH_MOUSE_LL, _mouseHookProc, IntPtr.Zero, 0);
+    _foregroundTimer.Start();
+  }
+
+  private void StopDismissalMonitoring()
+  {
+    _foregroundTimer.Stop();
+    _visibilityVersion++;
+    if (_mouseHook != IntPtr.Zero)
+      NativeMethods.UnhookWindowsHookEx(_mouseHook);
+    _mouseHook = IntPtr.Zero;
+    _mouseHookProc = null;
+  }
+
+  internal void CheckForegroundWindow()
+  {
+    if (!_foregroundTimer.IsEnabled)
+      return;
+
+    var current = _getForegroundWindow();
+    if (current == IntPtr.Zero || current == _hwnd)
+      return;
+
+    if (_foregroundWindow == IntPtr.Zero)
+      _foregroundWindow = current;
+    else if (current != _foregroundWindow)
+      Close();
+  }
+
+  private IntPtr LowLevelMouseHook(int code, IntPtr wParam, IntPtr lParam)
+  {
+    var message = wParam.ToInt32();
+    if (code >= 0 && IsMouseDown(message))
+    {
+      var input = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
+      ObserveMouseInput(message, NativeMethods.GetWindowFromPoint(input.pt));
+    }
+    return NativeMethods.CallNextHookEx(_mouseHook, code, wParam, lParam);
+  }
+
+  internal void ObserveMouseInput(int message, IntPtr targetWindow)
+  {
+    if (!_foregroundTimer.IsEnabled || !IsMouseDown(message) || targetWindow == _hwnd)
+      return;
+
+    var version = _visibilityVersion;
+    _ = Dispatcher.BeginInvoke(() =>
+    {
+      if (IsVisible && version == _visibilityVersion)
+        Close();
+    });
+  }
+
+  private static bool IsMouseDown(int message) =>
+    message is NativeMethods.WM_LBUTTONDOWN or NativeMethods.WM_RBUTTONDOWN or NativeMethods.WM_MBUTTONDOWN;
 
   private void OnBubbleMouseEnter(object? sender, System.Windows.Input.MouseEventArgs e)
   {
@@ -190,9 +283,10 @@ public sealed partial class LookupBubbleWindow : Window
       SourceList.ItemsSource = _answer.Sources;
     DetailsPanel.Visibility = showingDetails ? Visibility.Visible : Visibility.Collapsed;
 
-    Actions.Visibility = _hoverVisible || showingDetails || _voiceStatus is not null ? Visibility.Visible : Visibility.Collapsed;
+    Actions.Visibility = _hoverVisible || showingDetails || _voiceStatus is not null || _voiceHold is not null
+      ? Visibility.Visible : Visibility.Collapsed;
     AddSelectionButton.IsEnabled = !_selecting && _voiceStatus is null;
-    VoiceButton.IsEnabled = !_selecting && (_voiceStatus is null || _recording);
+    VoiceButton.IsEnabled = !_selecting && (_voiceStatus is null || _voiceHold is not null);
     VoiceGlyph.Text = _recording ? "\uE71A" : "\uE720";
     var voiceLabel = LocalizationService.S(_recording ? "Lookup_VoiceStop" : "Lookup_VoiceStart");
     VoiceButton.ToolTip = voiceLabel;
@@ -203,7 +297,7 @@ public sealed partial class LookupBubbleWindow : Window
     ActivityText.Visibility = _voiceStatus is null ? Visibility.Collapsed : Visibility.Visible;
 
     _dismissTimer.Stop();
-    if (IsVisible && !_hoverVisible && !showingDetails && !_queryRunning && !_selecting && _voiceStatus is null)
+    if (IsVisible && !_hoverVisible && !showingDetails && !_queryRunning && !_selecting && _voiceStatus is null && _voiceHold is null)
       _dismissTimer.Start();
   }
 
@@ -276,7 +370,54 @@ public sealed partial class LookupBubbleWindow : Window
 
   private void AddSelection_Click(object sender, RoutedEventArgs e) => AddSelectionRequested?.Invoke(this, EventArgs.Empty);
 
-  private void Voice_Click(object sender, RoutedEventArgs e) => VoiceRequested?.Invoke(this, EventArgs.Empty);
+  private void Voice_PreviewMouseLeftButtonDown(object sender, WpfMouseButtonEventArgs e)
+  {
+    e.Handled = true;
+    if (_voiceHold is not null || VoiceHoldStarted is not { } started)
+      return;
+
+    var hold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    _voiceHold = hold;
+    _voiceMouseKey = NativeMethods.GetSystemMetrics(NativeMethods.SM_SWAPBUTTON) != 0
+      ? NativeMethods.VK_RBUTTON : NativeMethods.VK_LBUTTON;
+    VoiceButton.CaptureMouse();
+    if (!ReferenceEquals(_voiceHold, hold))
+      return;
+
+    if (e.StylusDevice is null)
+      _voiceReleaseTimer.Start();
+    Refresh();
+    started(hold.Task);
+  }
+
+  private void Voice_PreviewMouseLeftButtonUp(object sender, WpfMouseButtonEventArgs e)
+  {
+    e.Handled = true;
+    FinishVoiceHold(send: true);
+  }
+
+  private void Voice_LostMouseCapture(object sender, WpfMouseEventArgs e) => FinishVoiceHold(send: false);
+
+  private void OnVoiceReleaseTimerTick(object? sender, EventArgs e)
+  {
+    // The bubble does not activate, so the mouse-up can be delivered to another window.
+    if ((NativeMethods.GetAsyncKeyState(_voiceMouseKey) & 0x8000) == 0)
+      FinishVoiceHold(send: true);
+  }
+
+  private void FinishVoiceHold(bool send)
+  {
+    if (_voiceHold is not { } hold)
+      return;
+
+    _voiceHold = null;
+    _voiceReleaseTimer.Stop();
+    hold.TrySetResult(send);
+    if (VoiceButton.IsMouseCaptured)
+      VoiceButton.ReleaseMouseCapture();
+    if (IsVisible)
+      Refresh();
+  }
 
   private void Close_Click(object sender, RoutedEventArgs e) => Close();
 

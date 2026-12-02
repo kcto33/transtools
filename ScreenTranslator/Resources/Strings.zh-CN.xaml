@@ -25,10 +25,11 @@
   <sys:String x:Key="Lookup_Expand">展开细节</sys:String>
   <sys:String x:Key="Lookup_Collapse">收起细节</sys:String>
   <sys:String x:Key="Lookup_Close">结束查询</sys:String>
-  <sys:String x:Key="Lookup_VoiceStart">开始语音追问</sys:String>
-  <sys:String x:Key="Lookup_VoiceStop">结束录音并提问</sys:String>
+  <sys:String x:Key="Lookup_VoiceStart">按住说话，松手发送</sys:String>
+  <sys:String x:Key="Lookup_VoiceStop">松手发送语音</sys:String>
   <sys:String x:Key="Lookup_VoiceStarting">正在打开麦克风…</sys:String>
-  <sys:String x:Key="Lookup_VoiceRecording">正在录音…</sys:String>
+  <sys:String x:Key="Lookup_VoiceRecording">正在录音，松手发送…</sys:String>
+  <sys:String x:Key="Lookup_VoiceLimitReached">已录满 20 秒，松手发送。</sys:String>
   <sys:String x:Key="Lookup_VoiceTranscribing">正在识别语音…</sys:String>
   <sys:String x:Key="Lookup_VoiceNeedsSelection">先选一段文字或框选画面，再使用语音追问。</sys:String>
   <sys:String x:Key="Lookup_InvalidEndpoint">请在万物查询设置中填写有效的千问接口地址。</sys:String>

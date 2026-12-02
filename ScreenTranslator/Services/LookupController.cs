@@ -20,7 +20,7 @@ internal sealed class LookupController : IDisposable
     public Rectangle Anchor { get; set; } = capture.Anchor;
     public CancellationTokenSource Lifetime { get; } = new();
     public CancellationTokenSource? Request { get; set; }
-    public TaskCompletionSource? StopRecording { get; set; }
+    public bool VoiceActive { get; set; }
     public string? LastQuestion { get; set; }
     public string? LastSummary { get; set; }
   }
@@ -58,62 +58,62 @@ internal sealed class LookupController : IDisposable
     _session = session;
     popup.Closed += (_, _) => EndSession(session);
     popup.AddSelectionRequested += async (_, _) => await AddSelectionAsync(session);
-    popup.VoiceRequested += async (_, _) => await StartVoiceAsync();
+    popup.VoiceHoldStarted += async release => await StartVoiceAsync(session, _ => release);
     var query = SubmitAsync(session, null);
     popup.ShowAt(selection.Anchor);
     await query;
   }
 
-  internal async Task StartVoiceAsync(Func<bool>? held = null)
+  internal Task StartVoiceAsync(Func<bool> isKeyHeld) =>
+    StartVoiceAsync(_session, ct => HotkeyService.WaitForReleaseAsync(isKeyHeld, ct));
+
+  private async Task StartVoiceAsync(Session? session, Func<CancellationToken, Task<bool>> waitForRelease)
   {
-    var session = _session;
-    if (session is null || _selecting)
+    if (session is null || _selecting || !ReferenceEquals(session, _session))
     {
       if (session is null && !_selecting)
         _showStatus(LocalizationService.S("Lookup_VoiceNeedsSelection"));
       return;
     }
 
-    if (session.StopRecording is { } pending)
-    {
-      if (held is null)
-        pending.TrySetResult();
+    if (session.VoiceActive)
       return;
-    }
 
+    session.VoiceActive = true;
     var ct = session.Lifetime.Token;
-    var stop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-    session.StopRecording = stop;
+    using var releaseLifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+    string? question = null;
     try
     {
+      var release = waitForRelease(releaseLifetime.Token);
+      if (release.IsCompleted)
+        return;
+
       _queries.ValidateVoiceConfiguration(_settings.Settings.Lookup);
       session.Bubble.SetVoiceActivity("Lookup_VoiceStarting", recording: true);
       byte[]? audio;
       try
       {
-        audio = await LookupMicrophone.RecordAsync(stop.Task, held,
-          () => session.Bubble.SetVoiceActivity("Lookup_VoiceRecording", recording: true), ct);
+        audio = await LookupMicrophone.RecordAsync(release,
+          () => session.Bubble.SetVoiceActivity("Lookup_VoiceRecording", recording: true),
+          () => session.Bubble.SetVoiceActivity("Lookup_VoiceLimitReached", recording: true), ct);
       }
       catch (Exception ex) when (ex is not OperationCanceledException)
       {
         throw new LookupException("Lookup_MicrophoneFailed");
       }
 
-      if (audio is null)
+      if (audio is null || ct.IsCancellationRequested)
         return;
 
       session.Bubble.SetVoiceActivity("Lookup_VoiceTranscribing");
-      var question = await _queries.TranscribeAsync(_settings.Settings.Lookup, audio, ct);
+      question = await _queries.TranscribeAsync(_settings.Settings.Lookup, audio, ct);
+      ct.ThrowIfCancellationRequested();
       if (string.IsNullOrWhiteSpace(question))
       {
         _showStatus(LocalizationService.S("Lookup_NoSpeech"));
         return;
       }
-
-      session.LastQuestion = question;
-      session.Bubble.SetVoiceActivity(null);
-      session.StopRecording = null;
-      await SubmitAsync(session, question, learnPreference: true);
     }
     catch (OperationCanceledException) when (ct.IsCancellationRequested)
     {
@@ -125,18 +125,22 @@ internal sealed class LookupController : IDisposable
     }
     finally
     {
-      if (ReferenceEquals(session.StopRecording, stop))
-      {
-        session.StopRecording = null;
-        if (ReferenceEquals(_session, session))
-          session.Bubble.SetVoiceActivity(null);
-      }
+      releaseLifetime.Cancel();
+      session.VoiceActive = false;
+      if (ReferenceEquals(_session, session))
+        session.Bubble.SetVoiceActivity(null);
+    }
+
+    if (question is not null && !ct.IsCancellationRequested && ReferenceEquals(_session, session))
+    {
+      session.LastQuestion = question;
+      await SubmitAsync(session, question, learnPreference: true);
     }
   }
 
   private async Task AddSelectionAsync(Session session)
   {
-    if (_selecting || session.StopRecording is not null || !ReferenceEquals(session, _session))
+    if (_selecting || session.VoiceActive || !ReferenceEquals(session, _session))
       return;
 
     var selection = await SelectAsync(true, session);

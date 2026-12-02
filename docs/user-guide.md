@@ -32,7 +32,7 @@ Note: Selection is clamped to the monitor where you start the drag.
 1. Enter your Qwen API key under **Settings → Lookup Anything**, or set **DASHSCOPE_API_KEY**. Use the OpenAI-compatible endpoint for your own region or workspace. The default primary model is **qwen3.8-flash**. You can also set a fast vision model for quick text and screen lookups, such as **qwen3.8-omni-flash**. For speech transcription, use **qwen3-asr-flash** or **qwen3.8-omni-flash**.
 2. Highlight text and press **Ctrl+Alt+Q**. With no text selected, the same shortcut lets you drag around a part of the screen. The tray menu opens the screenshot selection directly.
 3. Hold **Shift** while dragging multiple regions. Release Shift or press Enter to submit them together. Move the mouse over an existing result and choose **Add selection** to include more text or a fresh screenshot.
-4. Click the short answer to expand available details and sources. Hold **Ctrl+Alt+M** to ask a follow-up and release the shortcut to submit. You can also start and stop recording with the bubble's microphone button.
+4. Click the short answer to expand available details and sources. To ask a follow-up, hold **Ctrl+Alt+M** or the bubble's microphone button while speaking, then release to send. Click outside the bubble or switch windows to dismiss it.
 
 Change the shortcuts, font size, padding, and maximum width in Lookup Anything settings. A lookup keeps its selections and responses for the active session. After three consecutive requests for the same conversion currency, the app remembers it as your default.
 

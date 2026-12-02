@@ -68,7 +68,10 @@
       </ScrollViewer>
       <DockPanel x:Name="Actions" Margin="0,5,0,0" Visibility="Collapsed">
         <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-          <Button x:Name="VoiceButton" Style="{StaticResource LookupButton}" Click="Voice_Click"
+          <Button x:Name="VoiceButton" Style="{StaticResource LookupButton}"
+                  PreviewMouseLeftButtonDown="Voice_PreviewMouseLeftButtonDown"
+                  PreviewMouseLeftButtonUp="Voice_PreviewMouseLeftButtonUp"
+                  LostMouseCapture="Voice_LostMouseCapture"
                   ToolTip="{DynamicResource Lookup_VoiceStart}" AutomationProperties.Name="{DynamicResource Lookup_VoiceStart}">
             <TextBlock x:Name="VoiceGlyph" Text="&#xE720;" FontFamily="Segoe MDL2 Assets" FontSize="13" />
           </Button>

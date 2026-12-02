@@ -25,10 +25,11 @@
   <sys:String x:Key="Lookup_Expand">Expand details</sys:String>
   <sys:String x:Key="Lookup_Collapse">Collapse details</sys:String>
   <sys:String x:Key="Lookup_Close">End lookup</sys:String>
-  <sys:String x:Key="Lookup_VoiceStart">Ask by voice</sys:String>
-  <sys:String x:Key="Lookup_VoiceStop">Stop recording and ask</sys:String>
+  <sys:String x:Key="Lookup_VoiceStart">Hold to speak, release to send</sys:String>
+  <sys:String x:Key="Lookup_VoiceStop">Release to send voice question</sys:String>
   <sys:String x:Key="Lookup_VoiceStarting">Opening the microphone…</sys:String>
-  <sys:String x:Key="Lookup_VoiceRecording">Recording…</sys:String>
+  <sys:String x:Key="Lookup_VoiceRecording">Recording, release to send…</sys:String>
+  <sys:String x:Key="Lookup_VoiceLimitReached">Recorded 20 seconds. Release to send.</sys:String>
   <sys:String x:Key="Lookup_VoiceTranscribing">Transcribing…</sys:String>
   <sys:String x:Key="Lookup_VoiceNeedsSelection">Select text or a screen region before asking by voice.</sys:String>
   <sys:String x:Key="Lookup_InvalidEndpoint">Enter a valid Qwen API endpoint in Lookup Anything settings.</sys:String>

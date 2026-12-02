@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows.Input;
 using System.Windows.Interop;
+using ScreenTranslator.Interop;
 
 namespace ScreenTranslator.Services;
 
@@ -110,12 +111,21 @@ public sealed class HotkeyService : IDisposable
       ((modifiers & MOD_WIN) == 0 || IsKeyDown(VkLeftWindows) || IsKeyDown(VkRightWindows));
   }
 
+  internal static async Task<bool> WaitForReleaseAsync(Func<bool> isHeld, CancellationToken ct)
+  {
+    ct.ThrowIfCancellationRequested();
+    while (isHeld())
+      await Task.Delay(20, ct).ConfigureAwait(false);
+    ct.ThrowIfCancellationRequested();
+    return true;
+  }
+
   internal static bool AreEquivalent(string first, string second) =>
     TryParseHotkey(first, out var firstMods, out var firstKey, out _) &&
     TryParseHotkey(second, out var secondMods, out var secondKey, out _) &&
     firstMods == secondMods && firstKey == secondKey;
 
-  private static bool IsKeyDown(uint key) => (GetAsyncKeyState((int)key) & 0x8000) != 0;
+  private static bool IsKeyDown(uint key) => (NativeMethods.GetAsyncKeyState((int)key) & 0x8000) != 0;
 
   private static bool TryParseHotkey(string hotkey, out uint mods, out uint vk, out string error)
   {
@@ -282,7 +292,4 @@ public sealed class HotkeyService : IDisposable
 
   [DllImport("user32.dll", SetLastError = true)]
   private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
-
-  [DllImport("user32.dll")]
-  private static extern short GetAsyncKeyState(int vKey);
 }
