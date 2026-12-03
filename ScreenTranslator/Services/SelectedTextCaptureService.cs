@@ -9,6 +9,8 @@ namespace ScreenTranslator.Services;
 
 public sealed class SelectedTextCaptureService
 {
+  private const int ClipboardRetryBudgetMs = 120;
+
   private readonly IPlatform _platform;
   private readonly Func<IDisposable?> _suppressClipboardHistory;
   private readonly Func<TimeSpan, CancellationToken, Task> _delayAsync;
@@ -51,9 +53,9 @@ public sealed class SelectedTextCaptureService
     IPlatform platform,
     Func<IDisposable?> suppressClipboardHistory,
     Func<TimeSpan, CancellationToken, Task> delayAsync,
-    int timeoutMs,
-    int settleDelayMs,
-    int pollIntervalMs)
+    int timeoutMs = 360,
+    int settleDelayMs = 20,
+    int pollIntervalMs = 20)
   {
     _platform = platform;
     _suppressClipboardHistory = suppressClipboardHistory;
@@ -66,11 +68,28 @@ public sealed class SelectedTextCaptureService
   public async Task<string?> TryCaptureAsync(CancellationToken ct)
   {
     ct.ThrowIfCancellationRequested();
+    using var budgetCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+    budgetCts.CancelAfter(TimeSpan.FromMilliseconds((long)_timeoutMs + _settleDelayMs + ClipboardRetryBudgetMs));
+    try
+    {
+      // Bound the entire probe, including clipboard snapshot and restoration.
+      return await TryCaptureCoreAsync(budgetCts.Token).WaitAsync(budgetCts.Token);
+    }
+    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+    {
+      return null;
+    }
+  }
+
+  private async Task<string?> TryCaptureCoreAsync(CancellationToken ct)
+  {
+    ct.ThrowIfCancellationRequested();
     if (!_platform.CanCapture())
       return null;
 
     ClipboardSnapshot? snapshot = null;
     var restoreClipboard = false;
+    uint? copiedSequence = null;
     using var suppression = _suppressClipboardHistory();
 
     try
@@ -79,7 +98,6 @@ public sealed class SelectedTextCaptureService
       try
       {
         snapshot = await _platform.CaptureClipboardAsync(ct);
-        restoreClipboard = true;
       }
       catch (OperationCanceledException)
       {
@@ -93,6 +111,8 @@ public sealed class SelectedTextCaptureService
       if (_settleDelayMs > 0)
         await _delayAsync(TimeSpan.FromMilliseconds(_settleDelayMs), ct);
 
+      ct.ThrowIfCancellationRequested();
+      restoreClipboard = snapshot is not null;
       await _platform.SendCopyAsync(ct);
 
       var attempts = Math.Max(1, (int)Math.Ceiling((double)_timeoutMs / _pollIntervalMs));
@@ -108,6 +128,7 @@ public sealed class SelectedTextCaptureService
           continue;
         }
 
+        copiedSequence = currentSequence;
         var text = await _platform.ReadClipboardTextAsync(ct);
         if (!string.IsNullOrWhiteSpace(text))
           return text.Trim();
@@ -126,11 +147,11 @@ public sealed class SelectedTextCaptureService
     }
     finally
     {
-      if (snapshot is not null && restoreClipboard)
+      if (snapshot is not null && restoreClipboard && copiedSequence is uint expectedSequence)
       {
         try
         {
-          await _platform.RestoreClipboardAsync(snapshot, CancellationToken.None);
+          await _platform.RestoreClipboardAsync(snapshot, expectedSequence, CancellationToken.None);
         }
         catch
         {
@@ -149,7 +170,7 @@ public sealed class SelectedTextCaptureService
     Task ClearClipboardAsync(CancellationToken ct);
     uint GetClipboardSequenceNumber();
     Task<string?> ReadClipboardTextAsync(CancellationToken ct);
-    Task RestoreClipboardAsync(ClipboardSnapshot snapshot, CancellationToken ct);
+    Task RestoreClipboardAsync(ClipboardSnapshot snapshot, uint expectedSequence, CancellationToken ct);
     Task SendCopyAsync(CancellationToken ct);
   }
 
@@ -183,9 +204,10 @@ public sealed class SelectedTextCaptureService
         ct.ThrowIfCancellationRequested();
         try
         {
-          var text = WpfClipboard.ContainsText(WpfTextDataFormat.UnicodeText)
-            ? WpfClipboard.GetText(WpfTextDataFormat.UnicodeText)
-            : null;
+          var text = await ClipboardThread.InvokeAsync(() =>
+            WpfClipboard.ContainsText(WpfTextDataFormat.UnicodeText)
+              ? WpfClipboard.GetText(WpfTextDataFormat.UnicodeText)
+              : null, ct);
           return string.IsNullOrEmpty(text)
             ? new ClipboardSnapshot(null, null, hasData: true)
             : new ClipboardSnapshot(null, text, hasData: true);
@@ -206,7 +228,11 @@ public sealed class SelectedTextCaptureService
         ct.ThrowIfCancellationRequested();
         try
         {
-          WpfClipboard.Clear();
+          await ClipboardThread.InvokeAsync(() =>
+          {
+            WpfClipboard.Clear();
+            return true;
+          }, ct);
           return;
         }
         catch (Exception ex) when (IsClipboardBusy(ex))
@@ -223,10 +249,10 @@ public sealed class SelectedTextCaptureService
         ct.ThrowIfCancellationRequested();
         try
         {
-          if (!WpfClipboard.ContainsText(WpfTextDataFormat.UnicodeText))
-            return null;
-
-          return WpfClipboard.GetText(WpfTextDataFormat.UnicodeText);
+          return await ClipboardThread.InvokeAsync(() =>
+            WpfClipboard.ContainsText(WpfTextDataFormat.UnicodeText)
+              ? WpfClipboard.GetText(WpfTextDataFormat.UnicodeText)
+              : null, ct);
         }
         catch (Exception ex) when (IsClipboardBusy(ex))
         {
@@ -239,26 +265,35 @@ public sealed class SelectedTextCaptureService
 
     public uint GetClipboardSequenceNumber() => NativeMethods.GetClipboardSequenceNumber();
 
-    public async Task RestoreClipboardAsync(ClipboardSnapshot snapshot, CancellationToken ct)
+    public async Task RestoreClipboardAsync(ClipboardSnapshot snapshot, uint expectedSequence, CancellationToken ct)
     {
       for (var attempt = 0; attempt < 3; attempt++)
       {
         ct.ThrowIfCancellationRequested();
         try
         {
-          if (snapshot.DataObject is not null)
+          await ClipboardThread.InvokeAsync(() =>
           {
-            WpfClipboard.SetDataObject(snapshot.DataObject, true);
-          }
-          else if (!string.IsNullOrEmpty(snapshot.Text))
-          {
-            WpfClipboard.SetText(snapshot.Text, WpfTextDataFormat.UnicodeText);
-          }
-          else if (!snapshot.HasData)
-          {
-            WpfClipboard.Clear();
-          }
+            // A timed-out OLE read can finish later. Never overwrite a newer
+            // clipboard value while restoring this probe's snapshot.
+            if (NativeMethods.GetClipboardSequenceNumber() != expectedSequence)
+              return false;
 
+            if (snapshot.DataObject is not null)
+            {
+              WpfClipboard.SetDataObject(snapshot.DataObject, true);
+            }
+            else if (!string.IsNullOrEmpty(snapshot.Text))
+            {
+              WpfClipboard.SetText(snapshot.Text, WpfTextDataFormat.UnicodeText);
+            }
+            else if (!snapshot.HasData)
+            {
+              WpfClipboard.Clear();
+            }
+
+            return true;
+          }, ct);
           return;
         }
         catch (Exception ex) when (IsClipboardBusy(ex))

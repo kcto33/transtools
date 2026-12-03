@@ -29,7 +29,7 @@ public sealed class FloatingNoteWindowStateTests
   [Fact]
   public void Constructor_UsesThickerRoundedOuterBorder()
   {
-    RunInSta(() =>
+    WpfTestThread.Run(() =>
     {
       var settings = new AppSettings
       {
@@ -51,7 +51,7 @@ public sealed class FloatingNoteWindowStateTests
   [Fact]
   public void Constructor_ShowsWindowInTaskbar()
   {
-    RunInSta(() =>
+    WpfTestThread.Run(() =>
     {
       var settings = new AppSettings
       {
@@ -69,28 +69,4 @@ public sealed class FloatingNoteWindowStateTests
     });
   }
 
-  private static void RunInSta(Action action)
-  {
-    Exception? exception = null;
-    var thread = new Thread(() =>
-    {
-      try
-      {
-        action();
-      }
-      catch (Exception ex)
-      {
-        exception = ex;
-      }
-    });
-
-    thread.SetApartmentState(ApartmentState.STA);
-    thread.Start();
-    thread.Join();
-
-    if (exception is not null)
-    {
-      throw exception;
-    }
-  }
 }

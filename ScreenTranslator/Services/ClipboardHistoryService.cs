@@ -125,6 +125,11 @@ public sealed class ClipboardHistoryService : IDisposable
 
       _ = WpfApplication.Current.Dispatcher.BeginInvoke(async () =>
       {
+        // Selected-text probing handles the clipboard on its own STA thread.
+        // Do not repeat its potentially slow OLE read on the UI thread.
+        if (_disposed || Volatile.Read(ref _suppressTrackingDepth) > 0)
+          return;
+
         var text = await TryGetClipboardTextAsync();
         if (string.IsNullOrWhiteSpace(text))
           return;

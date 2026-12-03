@@ -314,20 +314,25 @@ public sealed class ScreenshotController
 
   private static Task<BitmapSource?> CaptureInitialOverlayBackgroundAsync()
   {
+    return Task.Run(() => (BitmapSource?)CaptureOverlayBackground(ScreenMetricsService.GetVirtualScreenBoundsPx()));
+  }
+
+  internal static Task WarmUpCaptureAsync(CancellationToken ct)
+  {
     return Task.Run(() =>
     {
-      var virtualScreen = ScreenMetricsService.GetVirtualScreenBoundsPx();
-      using var bitmap = new System.Drawing.Bitmap(virtualScreen.Width, virtualScreen.Height);
-      using var graphics = System.Drawing.Graphics.FromImage(bitmap);
-      graphics.CopyFromScreen(
-        virtualScreen.Left,
-        virtualScreen.Top,
-        0,
-        0,
-        new System.Drawing.Size(virtualScreen.Width, virtualScreen.Height));
+      ct.ThrowIfCancellationRequested();
+      var bounds = ScreenMetricsService.GetVirtualScreenBoundsPx();
+      _ = CaptureOverlayBackground(new WinRect(bounds.Left, bounds.Top, 1, 1));
+    }, ct);
+  }
 
-      return (BitmapSource?)ConvertToBitmapSource(bitmap);
-    });
+  private static BitmapSource CaptureOverlayBackground(WinRect bounds)
+  {
+    using var bitmap = new System.Drawing.Bitmap(bounds.Width, bounds.Height);
+    using var graphics = System.Drawing.Graphics.FromImage(bitmap);
+    graphics.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size);
+    return ConvertToBitmapSource(bitmap);
   }
 
   private static BitmapSource ConvertToBitmapSource(System.Drawing.Bitmap bitmap)

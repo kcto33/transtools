@@ -26,7 +26,7 @@ public sealed class PinWindowTests
   [Fact]
   public void SetImage_Stretches_Image_To_Dpi_Adjusted_Content_Size()
   {
-    RunInSta(() =>
+    WpfTestThread.Run(() =>
     {
       EnsureApplicationResources();
 
@@ -39,31 +39,6 @@ public sealed class PinWindowTests
       Assert.Equal(120, window.PinnedImage.Height);
       Assert.Equal(Stretch.Fill, window.PinnedImage.Stretch);
     });
-  }
-
-  private static void RunInSta(Action action)
-  {
-    Exception? exception = null;
-    var thread = new Thread(() =>
-    {
-      try
-      {
-        action();
-      }
-      catch (Exception ex)
-      {
-        exception = ex;
-      }
-    });
-
-    thread.SetApartmentState(ApartmentState.STA);
-    thread.Start();
-    thread.Join();
-
-    if (exception is not null)
-    {
-      throw exception;
-    }
   }
 
   private static void EnsureApplicationResources()

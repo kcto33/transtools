@@ -26,6 +26,7 @@ public sealed class SelectionFlowController
   private BubbleWindow? _bubble;
   private SettingsWindow? _settingsWindow;
   private CancellationTokenSource? _cts;
+  private bool _isStartingSelection;
 
   public SelectionFlowController(
     SettingsService settings,
@@ -137,17 +138,26 @@ public sealed class SelectionFlowController
 
   public async Task StartSelectionOrTranslateSelectedTextAsync()
   {
-    if (_overlay is not null)
+    if (_overlay is not null || _isStartingSelection)
       return;
 
-    var selectedText = await _tryCaptureSelectedTextAsync(CancellationToken.None);
-    if (!string.IsNullOrWhiteSpace(selectedText))
+    _isStartingSelection = true;
+    string? selectedText;
+    try
     {
-      await _showSelectedTextTranslationAsync(selectedText, CancellationToken.None);
-      return;
+      selectedText = await _tryCaptureSelectedTextAsync(CancellationToken.None);
+      if (string.IsNullOrWhiteSpace(selectedText))
+      {
+        _startOverlaySelection();
+        return;
+      }
+    }
+    finally
+    {
+      _isStartingSelection = false;
     }
 
-    _startOverlaySelection();
+    await _showSelectedTextTranslationAsync(selectedText, CancellationToken.None);
   }
 
   private void StartSelectionOverlay()

@@ -160,14 +160,29 @@ public sealed class GifRecordingCoordinatorTests
   public async Task Completion_UsesSaveDialogOnCallingThread_AndEncodesAndWritesOffUiThread()
   {
     var fixture = new CoordinatorFixture();
-    var testThreadId = Environment.CurrentManagedThreadId;
+    var testThreadId = 0;
+    using var startReturned = new ManualResetEventSlim();
+    fixture.EncodingRunner.BeforeEncode = () => startReturned.Wait();
     var closedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     fixture.Coordinator.Closed += () => closedTcs.TrySetResult();
 
     fixture.SaveDialog.ResultPath = "F:\\temp\\capture.gif";
     fixture.RecordingRunner.ResultTask = Task.FromResult(new GifCaptureResult([CreateFrame()], 1, false, null));
 
-    fixture.Coordinator.Start();
+    // A pool worker can later execute Task.Run itself. Use an actual UI thread
+    // and keep encoding pending until Start returns to exercise the async path.
+    try
+    {
+      WpfTestThread.Run(() =>
+      {
+        testThreadId = Environment.CurrentManagedThreadId;
+        fixture.Coordinator.Start();
+      });
+    }
+    finally
+    {
+      startReturned.Set();
+    }
 
     await closedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -285,11 +300,13 @@ public sealed class GifRecordingCoordinatorTests
 
   private sealed class FakeEncodingRunner : GifRecordingSessionCoordinator.IGifEncodingRunner
   {
+    public Action? BeforeEncode { get; set; }
     public int CallCount { get; private set; }
     public int CalledThreadId { get; private set; }
 
     public byte[] Encode(IReadOnlyList<BitmapSource> frames, int frameIntervalMs)
     {
+      BeforeEncode?.Invoke();
       CallCount++;
       CalledThreadId = Environment.CurrentManagedThreadId;
       return [1, 2, 3, 4];

@@ -25,6 +25,7 @@ public partial class OverlayWindow : Window
   {
     InitializeComponent();
     _screen = screen;
+    Loaded += OnLoaded;
   }
 
   protected override void OnSourceInitialized(EventArgs e)
@@ -36,9 +37,13 @@ public partial class OverlayWindow : Window
     var hwnd = new WindowInteropHelper(this).Handle;
     var b = _screen.Bounds;
     NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, b.Left, b.Top, b.Width, b.Height,
-      NativeMethods.SWP_NOZORDER | NativeMethods.SWP_SHOWWINDOW);
+      NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
 
     SelectionRect.Visibility = Visibility.Collapsed;
+  }
+
+  private void OnLoaded(object sender, RoutedEventArgs e)
+  {
     CaptureMouse();
     Keyboard.Focus(this);
   }

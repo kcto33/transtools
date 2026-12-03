@@ -51,7 +51,113 @@ public sealed class SelectedTextCaptureServiceTests
     var result = await service.TryCaptureAsync(CancellationToken.None);
 
     Assert.Null(result);
+    Assert.Null(platform.RestoredSnapshot);
+  }
+
+  [Fact]
+  public async Task TryCaptureAsync_ReturnsWithinBudget_WhenClipboardSnapshotDoesNotRespond()
+  {
+    var pendingSnapshot = new TaskCompletionSource<SelectedTextCaptureService.ClipboardSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var platform = new FakePlatform { PendingSnapshot = pendingSnapshot.Task };
+    var suppression = new TrackingDisposable();
+    var service = new SelectedTextCaptureService(platform, () => suppression, timeoutMs: 20, settleDelayMs: 0);
+
+    try
+    {
+      var result = await service.TryCaptureAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(2));
+
+      Assert.Null(result);
+      Assert.Equal(0, platform.SendCopyCount);
+    }
+    finally
+    {
+      pendingSnapshot.SetResult(new SelectedTextCaptureService.ClipboardSnapshot("original", hasData: true));
+    }
+
+    await suppression.DisposedTask.WaitAsync(TimeSpan.FromSeconds(2));
+    Assert.Equal(0, platform.SendCopyCount);
+    Assert.Null(platform.RestoredSnapshot);
+  }
+
+  [Fact]
+  public async Task TryCaptureAsync_ReturnsWithinBudget_WhenClipboardReadDoesNotRespond()
+  {
+    var pendingText = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var platform = new FakePlatform
+    {
+      Snapshot = new SelectedTextCaptureService.ClipboardSnapshot("original", hasData: true),
+      ClipboardSequenceNumbers = [10, 11],
+      PendingText = pendingText.Task,
+    };
+    var suppression = new TrackingDisposable();
+    var service = new SelectedTextCaptureService(platform, () => suppression, timeoutMs: 20, settleDelayMs: 0);
+
+    try
+    {
+      var result = await service.TryCaptureAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(2));
+
+      Assert.Null(result);
+    }
+    finally
+    {
+      pendingText.SetResult(null);
+    }
+
+    await suppression.DisposedTask.WaitAsync(TimeSpan.FromSeconds(2));
     Assert.Equal("original", platform.RestoredSnapshot?.Text);
+    Assert.Equal(11u, platform.RestoredSequence);
+  }
+
+  [Fact]
+  public async Task TryCaptureAsync_ReturnsWithinBudget_WhenClipboardRestoreDoesNotRespond()
+  {
+    var pendingRestore = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var platform = new FakePlatform
+    {
+      Snapshot = new SelectedTextCaptureService.ClipboardSnapshot("original", hasData: true),
+      ClipboardSequenceNumbers = [10, 11],
+      ClipboardTexts = ["selected"],
+      PendingRestore = pendingRestore.Task,
+    };
+    var suppression = new TrackingDisposable();
+    var service = new SelectedTextCaptureService(platform, () => suppression, timeoutMs: 20, settleDelayMs: 0);
+
+    try
+    {
+      var result = await service.TryCaptureAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(2));
+
+      Assert.Null(result);
+    }
+    finally
+    {
+      pendingRestore.SetResult();
+    }
+
+    await suppression.DisposedTask.WaitAsync(TimeSpan.FromSeconds(2));
+  }
+
+  [Fact]
+  public async Task TryCaptureAsync_PropagatesExternalCancellation()
+  {
+    using var cts = new CancellationTokenSource();
+    var pendingSnapshot = new TaskCompletionSource<SelectedTextCaptureService.ClipboardSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var platform = new FakePlatform { PendingSnapshot = pendingSnapshot.Task };
+    var suppression = new TrackingDisposable();
+    var service = new SelectedTextCaptureService(platform, () => suppression);
+    var captureTask = service.TryCaptureAsync(cts.Token);
+
+    cts.Cancel();
+    try
+    {
+      await Assert.ThrowsAnyAsync<OperationCanceledException>(() => captureTask);
+    }
+    finally
+    {
+      pendingSnapshot.SetResult(new SelectedTextCaptureService.ClipboardSnapshot("original", hasData: true));
+    }
+
+    await suppression.DisposedTask.WaitAsync(TimeSpan.FromSeconds(2));
+    Assert.Equal(0, platform.SendCopyCount);
   }
 
   [Fact]
@@ -65,7 +171,8 @@ public sealed class SelectedTextCaptureServiceTests
     };
     var service = new SelectedTextCaptureService(
       platform,
-      () => null);
+      () => null,
+      (delay, ct) => Task.CompletedTask);
 
     var result = await service.TryCaptureAsync(CancellationToken.None);
 
@@ -84,7 +191,8 @@ public sealed class SelectedTextCaptureServiceTests
     };
     var service = new SelectedTextCaptureService(
       platform,
-      () => null);
+      () => null,
+      (delay, ct) => Task.CompletedTask);
 
     var result = await service.TryCaptureAsync(CancellationToken.None);
 
@@ -145,11 +253,15 @@ public sealed class SelectedTextCaptureServiceTests
 
     public SelectedTextCaptureService.ClipboardSnapshot Snapshot { get; set; } = new(null, false);
     public Exception? CaptureClipboardException { get; set; }
+    public Task<SelectedTextCaptureService.ClipboardSnapshot>? PendingSnapshot { get; set; }
+    public Task<string?>? PendingText { get; set; }
+    public Task? PendingRestore { get; set; }
     public List<uint> ClipboardSequenceNumbers { get; set; } = [];
     public List<string?> ClipboardTexts { get; set; } = [];
     public bool Cleared { get; private set; }
     public int SendCopyCount { get; private set; }
     public SelectedTextCaptureService.ClipboardSnapshot? RestoredSnapshot { get; private set; }
+    public uint? RestoredSequence { get; private set; }
 
     public bool CanCapture() => true;
 
@@ -158,7 +270,7 @@ public sealed class SelectedTextCaptureServiceTests
       if (CaptureClipboardException is not null)
         return Task.FromException<SelectedTextCaptureService.ClipboardSnapshot>(CaptureClipboardException);
 
-      return Task.FromResult(Snapshot);
+      return PendingSnapshot ?? Task.FromResult(Snapshot);
     }
 
     public Task ClearClipboardAsync(CancellationToken ct)
@@ -181,16 +293,20 @@ public sealed class SelectedTextCaptureServiceTests
 
     public Task<string?> ReadClipboardTextAsync(CancellationToken ct)
     {
+      if (PendingText is not null)
+        return PendingText;
+
       if (_readIndex >= ClipboardTexts.Count)
         return Task.FromResult<string?>(null);
 
       return Task.FromResult(ClipboardTexts[_readIndex++]);
     }
 
-    public Task RestoreClipboardAsync(SelectedTextCaptureService.ClipboardSnapshot snapshot, CancellationToken ct)
+    public Task RestoreClipboardAsync(SelectedTextCaptureService.ClipboardSnapshot snapshot, uint expectedSequence, CancellationToken ct)
     {
       RestoredSnapshot = snapshot;
-      return Task.CompletedTask;
+      RestoredSequence = expectedSequence;
+      return PendingRestore ?? Task.CompletedTask;
     }
 
     public Task SendCopyAsync(CancellationToken ct)
@@ -202,11 +318,14 @@ public sealed class SelectedTextCaptureServiceTests
 
   private sealed class TrackingDisposable : IDisposable
   {
+    private readonly TaskCompletionSource _disposed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public bool Disposed { get; private set; }
+    public Task DisposedTask => _disposed.Task;
 
     public void Dispose()
     {
       Disposed = true;
+      _disposed.TrySetResult();
     }
   }
 }

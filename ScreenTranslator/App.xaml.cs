@@ -9,6 +9,7 @@ public partial class App : System.Windows.Application
   private const int FloatingNoteHotkeyId = 0xBEEC;
 
   private bool _hotkeysSuppressed;
+  private readonly CancellationTokenSource _startupWarmupCts = new();
   private Services.SettingsService? _settings;
   private Services.TrayService? _tray;
   private Services.HotkeyService? _hotkeys;
@@ -73,10 +74,13 @@ public partial class App : System.Windows.Application
         _floatingNotes?.CreateNewNote();
     };
     TryRegisterStartupHotkeys();
+    _ = Services.StartupWarmupService.RunAsync(Dispatcher, _settings.Settings, _startupWarmupCts.Token);
   }
 
   protected override void OnExit(ExitEventArgs e)
   {
+    _startupWarmupCts.Cancel();
+    _startupWarmupCts.Dispose();
     _hotkeys?.Dispose();
     _tray?.Dispose();
     _pasteHistory?.Dispose();
