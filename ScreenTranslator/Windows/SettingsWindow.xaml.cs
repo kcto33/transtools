@@ -115,6 +115,7 @@ public partial class SettingsWindow : Window
     InitializeEventHandlers();
 
     LoadFromSettings();
+    InitializeSkinControls();
   }
 
   internal static string NormalizeDisplayVersion(string? rawVersion)
@@ -622,9 +623,12 @@ public partial class SettingsWindow : Window
     LoadPasteHistoryBubbleSettings();
   }
 
-  private void LoadBubbleSettings()
+  private void LoadBubbleSettings(BubbleSettings? appearance = null)
   {
-    var bubble = _settings.Settings.Bubble ?? new BubbleSettings();
+    var bubble = appearance ?? _settings.Settings.Bubble ?? new BubbleSettings();
+    _bubbleBackgroundImageData = bubble.BackgroundImageBase64;
+    ImageOpacitySlider.Value = double.IsFinite(bubble.BackgroundImageOpacity) ? bubble.BackgroundImageOpacity : 1;
+    EnsureSkinFont(bubble.FontFamily);
 
     BgColorText.Text = bubble.BackgroundColor;
     TextColorText.Text = bubble.TextColor;
@@ -700,15 +704,16 @@ public partial class SettingsWindow : Window
     CornerRadiusLabel.Text = $"{CornerRadiusSlider.Value:F0} px";
     PaddingLabel.Text = $"{PaddingSlider.Value:F0} px";
     MaxWidthLabel.Text = $"{MaxWidthSlider.Value:P0}";
+    ImageOpacityLabel.Text = $"{ImageOpacitySlider.Value:P0}";
+    ImageOpacitySlider.IsEnabled = ClearSkinImageButton.IsEnabled = !string.IsNullOrEmpty(_bubbleBackgroundImageData);
 
     // Update preview
     try
     {
-      var bgColor = (WpfColor)WpfColorConverter.ConvertFromString(BgColorText.Text);
       var textColor = (WpfColor)WpfColorConverter.ConvertFromString(TextColorText.Text);
       var borderColor = (WpfColor)WpfColorConverter.ConvertFromString(BorderColorText.Text);
 
-      BubblePreview.Background = new System.Windows.Media.SolidColorBrush(bgColor);
+      BubblePreview.Background = BubbleSkinService.CreateBackground(ReadBubbleAppearance(false));
       BubblePreview.BorderBrush = new System.Windows.Media.SolidColorBrush(borderColor);
       BubblePreview.BorderThickness = new Thickness(1);
       BubblePreview.CornerRadius = new CornerRadius(CornerRadiusSlider.Value);
@@ -726,32 +731,20 @@ public partial class SettingsWindow : Window
     {
       // Ignore invalid color values
     }
+    UpdateSkinSelection(false);
   }
 
   private void ResetBubbleSettings()
   {
-    var defaults = new BubbleSettings();
-    BgColorText.Text = defaults.BackgroundColor;
-    TextColorText.Text = defaults.TextColor;
-    BorderColorText.Text = defaults.BorderColor;
-
-    var fontIndex = _fontFamilies.FindIndex(f => f.Equals(defaults.FontFamily, StringComparison.OrdinalIgnoreCase));
-    FontFamilyCombo.SelectedIndex = fontIndex >= 0 ? fontIndex : 0;
-
-    FontSizeSlider.Value = defaults.FontSize;
-    CornerRadiusSlider.Value = defaults.CornerRadius;
-    PaddingSlider.Value = defaults.Padding;
-    MaxWidthSlider.Value = defaults.MaxWidthRatio;
-
-    UpdateColorPreview(BgColorText, BgColorPreview);
-    UpdateColorPreview(TextColorText, TextColorPreview);
-    UpdateColorPreview(BorderColorText, BorderColorPreview);
-    UpdateBubblePreview();
+    LoadBubbleSettings(new BubbleSettings());
   }
 
-  private void LoadPasteHistoryBubbleSettings()
+  private void LoadPasteHistoryBubbleSettings(BubbleSettings? appearance = null)
   {
-    var bubble = _settings.Settings.PasteHistoryBubble ?? new BubbleSettings();
+    var bubble = appearance ?? _settings.Settings.PasteHistoryBubble ?? new BubbleSettings();
+    _pasteHistoryBackgroundImageData = bubble.BackgroundImageBase64;
+    PH_ImageOpacitySlider.Value = double.IsFinite(bubble.BackgroundImageOpacity) ? bubble.BackgroundImageOpacity : 1;
+    EnsureSkinFont(bubble.FontFamily);
 
     PH_BgColorText.Text = bubble.BackgroundColor;
     PH_TextColorText.Text = bubble.TextColor;
@@ -778,15 +771,16 @@ public partial class SettingsWindow : Window
     PH_CornerRadiusLabel.Text = $"{PH_CornerRadiusSlider.Value:F0} px";
     PH_PaddingLabel.Text = $"{PH_PaddingSlider.Value:F0} px";
     PH_MaxWidthLabel.Text = $"{PH_MaxWidthSlider.Value:P0}";
+    PH_ImageOpacityLabel.Text = $"{PH_ImageOpacitySlider.Value:P0}";
+    PH_ImageOpacitySlider.IsEnabled = PH_ClearSkinImageButton.IsEnabled = !string.IsNullOrEmpty(_pasteHistoryBackgroundImageData);
 
     // Update preview
     try
     {
-      var bgColor = (WpfColor)WpfColorConverter.ConvertFromString(PH_BgColorText.Text);
       var textColor = (WpfColor)WpfColorConverter.ConvertFromString(PH_TextColorText.Text);
       var borderColor = (WpfColor)WpfColorConverter.ConvertFromString(PH_BorderColorText.Text);
 
-      PH_BubblePreview.Background = new System.Windows.Media.SolidColorBrush(bgColor);
+      PH_BubblePreview.Background = BubbleSkinService.CreateBackground(ReadBubbleAppearance(true));
       PH_BubblePreview.BorderBrush = new System.Windows.Media.SolidColorBrush(borderColor);
       PH_BubblePreview.BorderThickness = new Thickness(1);
       PH_BubblePreview.CornerRadius = new CornerRadius(PH_CornerRadiusSlider.Value);
@@ -804,27 +798,12 @@ public partial class SettingsWindow : Window
     {
       // Ignore invalid color values
     }
+    UpdateSkinSelection(true);
   }
 
   private void ResetPasteHistoryBubbleSettings()
   {
-    var defaults = new BubbleSettings();
-    PH_BgColorText.Text = defaults.BackgroundColor;
-    PH_TextColorText.Text = defaults.TextColor;
-    PH_BorderColorText.Text = defaults.BorderColor;
-
-    var fontIndex = _fontFamilies.FindIndex(f => f.Equals(defaults.FontFamily, StringComparison.OrdinalIgnoreCase));
-    PH_FontFamilyCombo.SelectedIndex = fontIndex >= 0 ? fontIndex : 0;
-
-    PH_FontSizeSlider.Value = defaults.FontSize;
-    PH_CornerRadiusSlider.Value = defaults.CornerRadius;
-    PH_PaddingSlider.Value = defaults.Padding;
-    PH_MaxWidthSlider.Value = defaults.MaxWidthRatio;
-
-    UpdateColorPreview(PH_BgColorText, PH_BgColorPreview);
-    UpdateColorPreview(PH_TextColorText, PH_TextColorPreview);
-    UpdateColorPreview(PH_BorderColorText, PH_BorderColorPreview);
-    UpdatePasteHistoryBubblePreview();
+    LoadPasteHistoryBubbleSettings(new BubbleSettings());
   }
 
   private void LoadProviderFields()
@@ -855,6 +834,19 @@ public partial class SettingsWindow : Window
 
   private void Save()
   {
+    var bubbleAppearance = ReadBubbleAppearance(false);
+    var pasteHistoryAppearance = ReadBubbleAppearance(true);
+    try
+    {
+      BubbleSkinService.ValidateAppearance(bubbleAppearance);
+      BubbleSkinService.ValidateAppearance(pasteHistoryAppearance);
+    }
+    catch (Exception ex)
+    {
+      System.Windows.MessageBox.Show(ex.Message, "transtools", MessageBoxButton.OK, MessageBoxImage.Warning);
+      return;
+    }
+
     // Validate hotkey
     var hotkeyValue = (HotkeyText.Text ?? string.Empty).Trim();
     if (string.IsNullOrWhiteSpace(hotkeyValue))
@@ -1052,26 +1044,11 @@ public partial class SettingsWindow : Window
     }
 
     // Save bubble settings
-    _settings.Settings.Bubble ??= new BubbleSettings();
-    _settings.Settings.Bubble.BackgroundColor = BgColorText.Text?.Trim() ?? "#F7F7F5";
-    _settings.Settings.Bubble.TextColor = TextColorText.Text?.Trim() ?? "#111111";
-    _settings.Settings.Bubble.BorderColor = BorderColorText.Text?.Trim() ?? "#22000000";
-    _settings.Settings.Bubble.FontFamily = (FontFamilyCombo.SelectedItem as string) ?? "Segoe UI";
-    _settings.Settings.Bubble.FontSize = FontSizeSlider.Value;
-    _settings.Settings.Bubble.CornerRadius = CornerRadiusSlider.Value;
-    _settings.Settings.Bubble.Padding = PaddingSlider.Value;
-    _settings.Settings.Bubble.MaxWidthRatio = MaxWidthSlider.Value;
+    _settings.Settings.Bubble = bubbleAppearance;
 
     // Save paste history bubble settings
-    _settings.Settings.PasteHistoryBubble ??= new BubbleSettings();
-    _settings.Settings.PasteHistoryBubble.BackgroundColor = PH_BgColorText.Text?.Trim() ?? "#F7F7F5";
-    _settings.Settings.PasteHistoryBubble.TextColor = PH_TextColorText.Text?.Trim() ?? "#111111";
-    _settings.Settings.PasteHistoryBubble.BorderColor = PH_BorderColorText.Text?.Trim() ?? "#22000000";
-    _settings.Settings.PasteHistoryBubble.FontFamily = (PH_FontFamilyCombo.SelectedItem as string) ?? "Segoe UI";
-    _settings.Settings.PasteHistoryBubble.FontSize = PH_FontSizeSlider.Value;
-    _settings.Settings.PasteHistoryBubble.CornerRadius = PH_CornerRadiusSlider.Value;
-    _settings.Settings.PasteHistoryBubble.Padding = PH_PaddingSlider.Value;
-    _settings.Settings.PasteHistoryBubble.MaxWidthRatio = PH_MaxWidthSlider.Value;
+    _settings.Settings.PasteHistoryBubble = pasteHistoryAppearance;
+    _settings.Settings.CustomBubbleSkins = _customBubbleSkins.Select(BubbleSkinService.CloneSkin).ToList();
 
     _settings.Save();
 

@@ -8,6 +8,7 @@ WPF tray app for Windows 11 22H2+ (build 22621+) that lets you drag-select a reg
 - Region screenshot editing with pin, copy, save, long screenshot, redraw, and annotation tools.
 - Long screenshot capture with a fixed selection frame, live preview, and copy/save/pin actions.
 - Non-activating translation bubble with configurable colors, font, spacing, and max width.
+- Built-in and custom bubble skins with embedded background images, opacity control, and portable JSON import/export; translation and paste history bubbles can use different skins.
 
 ## Project layout
 
@@ -27,6 +28,12 @@ dotnet run --project .\ScreenTranslator\ScreenTranslator.csproj
 ```
 
 With `Directory.Build.props`, SDK outputs are centralized under `artifacts/` instead of scattering under the repo root.
+
+## Tests
+
+```powershell
+dotnet test .\ScreenTranslator.Tests\ScreenTranslator.Tests.csproj -c Release
+```
 
 ## Release
 
@@ -65,7 +72,9 @@ git push origin v1.0.3
 
 ## Recent Fixes
 
-- Increased the selected-text capture budget before falling back to screenshot mode, reducing accidental overlay launches when apps are slow to publish copied text.
+- Moved selected-text clipboard access to a background STA thread and bounded the capture probe, keeping the UI responsive when another app delays clipboard access.
+- Prevented repeated translation hotkeys from starting overlapping selected-text probes and guarded clipboard restoration against newer clipboard content.
+- Warmed up screenshot capture and hidden selection windows during startup idle time without showing overlays or taking focus.
 - Reordered the screenshot toolbar and removed the unused clear-annotation action from the rectangular screenshot flow.
 - Hardened long-screenshot startup and capture handling, including UI-thread-safe capture hooks and clearer completion diagnostics.
 - Prevented the normal screenshot background capture from including the overlay mask by hiding the overlay while the frozen background is captured.
@@ -74,6 +83,7 @@ git push origin v1.0.3
 
 - English: `docs/user-guide.md`
 - ZH-CN: `docs/user-guide.zh-CN.md`
+- Custom bubble skins: [creation and file format guide](docs/bubble-skins.md)
 
 ## Settings
 

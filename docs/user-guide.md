@@ -125,7 +125,13 @@ Bubble Style tab:
 - Customize colors, font, padding, and width for:
   - Translation bubble
   - Paste history bubble
+- Select Classic, Midnight, Mint, or a custom skin to preview it.
+- Enter a name and use Save as skin to keep the current appearance in the shared skin list.
+- Add a PNG/JPG/BMP background and adjust image opacity. Remove image restores a solid background.
+- Export skin creates a portable `.bubble-skin.json` with its image embedded. Import skin loads a handmade or shared skin; duplicate names receive a suffix.
+- Click Save Settings to persist the library and current appearances. New bubbles use the saved styles.
 - Use Reset to restore defaults.
+- See [the skin format guide](bubble-skins.md) for handmade skins and parameter ranges.
 
 ## Troubleshooting
 - Hotkey does not work: choose a different key combo if a conflict dialog appears.

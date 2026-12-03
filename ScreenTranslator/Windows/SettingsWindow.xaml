@@ -427,6 +427,35 @@
                 <StackPanel>
                   <Border Style="{StaticResource CardBorder}">
                     <StackPanel>
+                      <DockPanel>
+                        <Button DockPanel.Dock="Right" x:Name="ResetBubbleButton" Content="{DynamicResource Btn_Reset}" Style="{StaticResource SecondaryButton}" Padding="12,4" />
+                        <TextBlock Style="{StaticResource SectionHeader}" Text="{DynamicResource Settings_Section_Skins}" />
+                      </DockPanel>
+                      <ComboBox x:Name="SkinCombo" DisplayMemberPath="Name" Margin="0,0,0,8" ToolTip="{DynamicResource Skin_Select}" />
+                      <DockPanel Margin="0,0,0,8">
+                        <Button DockPanel.Dock="Right" x:Name="SaveSkinButton" Content="{DynamicResource Skin_Save}" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0" />
+                        <TextBox x:Name="SkinNameText" MaxLength="60" ToolTip="{DynamicResource Skin_Name}" AutomationProperties.Name="{DynamicResource Skin_Name}" />
+                      </DockPanel>
+                      <WrapPanel>
+                        <Button x:Name="ImportSkinButton" Content="{DynamicResource Skin_Import}" Style="{StaticResource SecondaryButton}" Margin="0,0,8,6" />
+                        <Button x:Name="ExportSkinButton" Content="{DynamicResource Skin_Export}" Style="{StaticResource SecondaryButton}" Margin="0,0,8,6" />
+                        <Button x:Name="ChooseSkinImageButton" Content="{DynamicResource Skin_ChooseImage}" Style="{StaticResource SecondaryButton}" Margin="0,0,8,6" />
+                        <Button x:Name="ClearSkinImageButton" Content="{DynamicResource Skin_ClearImage}" Style="{StaticResource SecondaryButton}" Margin="0,0,0,6" />
+                      </WrapPanel>
+                      <DockPanel Margin="0,0,0,8">
+                        <TextBlock DockPanel.Dock="Left" Text="{DynamicResource Skin_ImageOpacity}" Style="{StaticResource FieldLabel}" />
+                        <TextBlock DockPanel.Dock="Right" x:Name="ImageOpacityLabel" Width="40" TextAlignment="Right" VerticalAlignment="Center" />
+                        <Slider x:Name="ImageOpacitySlider" Minimum="0" Maximum="1" Value="1" TickFrequency="0.05" VerticalAlignment="Center" />
+                      </DockPanel>
+                      <Border x:Name="BubblePreview" HorizontalAlignment="Left" MinWidth="200" MaxWidth="400" Margin="0,0,0,8">
+                        <TextBlock x:Name="BubblePreviewText" Text="{DynamicResource Settings_PreviewText}" TextWrapping="Wrap" />
+                      </Border>
+                      <TextBlock Text="{DynamicResource Skin_Hint}" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" />
+                      <TextBlock x:Name="SkinStatusText" TextWrapping="Wrap" FontSize="12" Margin="0,6,0,0" Visibility="Collapsed" />
+                    </StackPanel>
+                  </Border>
+                  <Border Style="{StaticResource CardBorder}">
+                    <StackPanel>
                       <TextBlock Style="{StaticResource SectionHeader}" Text="{DynamicResource Settings_Section_Colors}" />
                       
                       <Grid Margin="0,0,0,10">
@@ -529,21 +558,6 @@
                     </StackPanel>
                   </Border>
 
-                  <Border Style="{StaticResource CardBorder}">
-                    <StackPanel>
-                      <Grid>
-                        <Grid.ColumnDefinitions>
-                          <ColumnDefinition Width="*" />
-                          <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Style="{StaticResource SectionHeader}" Text="{DynamicResource Settings_Preview}" />
-                        <Button Grid.Column="1" x:Name="ResetBubbleButton" Content="{DynamicResource Btn_Reset}" Style="{StaticResource SecondaryButton}" Padding="12,4" />
-                      </Grid>
-                      <Border x:Name="BubblePreview" HorizontalAlignment="Left" MinWidth="200" MaxWidth="400">
-                        <TextBlock x:Name="BubblePreviewText" Text="{DynamicResource Settings_PreviewText}" TextWrapping="Wrap" />
-                      </Border>
-                    </StackPanel>
-                  </Border>
                 </StackPanel>
               </ScrollViewer>
             </TabItem>
@@ -552,6 +566,35 @@
             <TabItem Header="{DynamicResource Settings_SubTab_PasteHistory}">
               <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="16">
                 <StackPanel>
+                  <Border Style="{StaticResource CardBorder}">
+                    <StackPanel>
+                      <DockPanel>
+                        <Button DockPanel.Dock="Right" x:Name="ResetPasteHistoryBubbleButton" Content="{DynamicResource Btn_Reset}" Style="{StaticResource SecondaryButton}" Padding="12,4" />
+                        <TextBlock Style="{StaticResource SectionHeader}" Text="{DynamicResource Settings_Section_Skins}" />
+                      </DockPanel>
+                      <ComboBox x:Name="PH_SkinCombo" DisplayMemberPath="Name" Margin="0,0,0,8" ToolTip="{DynamicResource Skin_Select}" />
+                      <DockPanel Margin="0,0,0,8">
+                        <Button DockPanel.Dock="Right" x:Name="PH_SaveSkinButton" Content="{DynamicResource Skin_Save}" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0" />
+                        <TextBox x:Name="PH_SkinNameText" MaxLength="60" ToolTip="{DynamicResource Skin_Name}" AutomationProperties.Name="{DynamicResource Skin_Name}" />
+                      </DockPanel>
+                      <WrapPanel>
+                        <Button x:Name="PH_ImportSkinButton" Content="{DynamicResource Skin_Import}" Style="{StaticResource SecondaryButton}" Margin="0,0,8,6" />
+                        <Button x:Name="PH_ExportSkinButton" Content="{DynamicResource Skin_Export}" Style="{StaticResource SecondaryButton}" Margin="0,0,8,6" />
+                        <Button x:Name="PH_ChooseSkinImageButton" Content="{DynamicResource Skin_ChooseImage}" Style="{StaticResource SecondaryButton}" Margin="0,0,8,6" />
+                        <Button x:Name="PH_ClearSkinImageButton" Content="{DynamicResource Skin_ClearImage}" Style="{StaticResource SecondaryButton}" Margin="0,0,0,6" />
+                      </WrapPanel>
+                      <DockPanel Margin="0,0,0,8">
+                        <TextBlock DockPanel.Dock="Left" Text="{DynamicResource Skin_ImageOpacity}" Style="{StaticResource FieldLabel}" />
+                        <TextBlock DockPanel.Dock="Right" x:Name="PH_ImageOpacityLabel" Width="40" TextAlignment="Right" VerticalAlignment="Center" />
+                        <Slider x:Name="PH_ImageOpacitySlider" Minimum="0" Maximum="1" Value="1" TickFrequency="0.05" VerticalAlignment="Center" />
+                      </DockPanel>
+                      <Border x:Name="PH_BubblePreview" HorizontalAlignment="Left" MinWidth="200" MaxWidth="400" Margin="0,0,0,8">
+                        <TextBlock x:Name="PH_BubblePreviewText" Text="{DynamicResource Settings_PreviewTextPH}" TextWrapping="Wrap" />
+                      </Border>
+                      <TextBlock Text="{DynamicResource Skin_Hint}" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" />
+                      <TextBlock x:Name="PH_SkinStatusText" TextWrapping="Wrap" FontSize="12" Margin="0,6,0,0" Visibility="Collapsed" />
+                    </StackPanel>
+                  </Border>
                   <Border Style="{StaticResource CardBorder}">
                     <StackPanel>
                       <TextBlock Style="{StaticResource SectionHeader}" Text="{DynamicResource Settings_Section_Colors}" />
@@ -656,21 +699,6 @@
                     </StackPanel>
                   </Border>
 
-                  <Border Style="{StaticResource CardBorder}">
-                    <StackPanel>
-                      <Grid>
-                        <Grid.ColumnDefinitions>
-                          <ColumnDefinition Width="*" />
-                          <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Style="{StaticResource SectionHeader}" Text="{DynamicResource Settings_Preview}" />
-                        <Button Grid.Column="1" x:Name="ResetPasteHistoryBubbleButton" Content="{DynamicResource Btn_Reset}" Style="{StaticResource SecondaryButton}" Padding="12,4" />
-                      </Grid>
-                      <Border x:Name="PH_BubblePreview" HorizontalAlignment="Left" MinWidth="200" MaxWidth="400">
-                        <TextBlock x:Name="PH_BubblePreviewText" Text="{DynamicResource Settings_PreviewTextPH}" TextWrapping="Wrap" />
-                      </Border>
-                    </StackPanel>
-                  </Border>
                 </StackPanel>
               </ScrollViewer>
             </TabItem>

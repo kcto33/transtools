@@ -25,6 +25,35 @@
   <sys:String x:Key="Settings_SubTab_TranslationBubble">Translation Bubble</sys:String>
   <sys:String x:Key="Settings_SubTab_PasteHistory">Paste History Bubble</sys:String>
 
+  <sys:String x:Key="Settings_Section_Skins">Bubble skins and preview</sys:String>
+  <sys:String x:Key="Skin_Select">Select a skin to preview</sys:String>
+  <sys:String x:Key="Skin_Default">Classic</sys:String>
+  <sys:String x:Key="Skin_Dark">Midnight</sys:String>
+  <sys:String x:Key="Skin_Green">Mint</sys:String>
+  <sys:String x:Key="Skin_Current">Current custom style</sys:String>
+  <sys:String x:Key="Skin_MySkin">My skin</sys:String>
+  <sys:String x:Key="Skin_Name">Skin name (1–60 characters)</sys:String>
+  <sys:String x:Key="Skin_Save">Save as skin</sys:String>
+  <sys:String x:Key="Skin_Import">Import skin</sys:String>
+  <sys:String x:Key="Skin_Export">Export skin</sys:String>
+  <sys:String x:Key="Skin_ChooseImage">Background image</sys:String>
+  <sys:String x:Key="Skin_ClearImage">Remove image</sys:String>
+  <sys:String x:Key="Skin_ImageOpacity">Image opacity</sys:String>
+  <sys:String x:Key="Skin_Hint">Adjust the style below, then save it as a skin. Exported skins include background images for sharing. Click Save Settings to apply.</sys:String>
+  <sys:String x:Key="Skin_Added">Skin added. Click Save Settings to keep it.</sys:String>
+  <sys:String x:Key="Skin_Exported">Skin exported.</sys:String>
+  <sys:String x:Key="Skin_FileFilter">Bubble skin (*.bubble-skin.json)|*.bubble-skin.json|JSON (*.json)|*.json</sys:String>
+  <sys:String x:Key="Skin_ImageFilter">Images (*.png;*.jpg;*.jpeg;*.bmp)|*.png;*.jpg;*.jpeg;*.bmp</sys:String>
+  <sys:String x:Key="Skin_ErrorVersion">This skin version is not supported.</sys:String>
+  <sys:String x:Key="Skin_ErrorName">Enter a skin name of 1–60 characters.</sys:String>
+  <sys:String x:Key="Skin_ErrorColors">Enter valid background, text and border colors.</sys:String>
+  <sys:String x:Key="Skin_ErrorFont">Enter a system font family name.</sys:String>
+  <sys:String x:Key="Skin_ErrorSize">Skin sizes or image opacity are out of range.</sys:String>
+  <sys:String x:Key="Skin_ErrorFormat">Invalid skin file. Choose a bubble skin JSON file.</sys:String>
+  <sys:String x:Key="Skin_ErrorFileSize">Skin files must be no larger than 6 MB.</sys:String>
+  <sys:String x:Key="Skin_ErrorImageSize">Images must be at most 4 MB and 4096 × 4096 pixels.</sys:String>
+  <sys:String x:Key="Skin_ErrorImage">The background image could not be read. Choose PNG, JPG or BMP.</sys:String>
+
   <sys:String x:Key="Settings_Section_Startup">Startup</sys:String>
   <sys:String x:Key="Settings_Section_UILanguage">Interface Language</sys:String>
   <sys:String x:Key="Settings_Section_Hotkeys">Hotkeys</sys:String>

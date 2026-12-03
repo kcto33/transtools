@@ -25,6 +25,35 @@
   <sys:String x:Key="Settings_SubTab_TranslationBubble">翻译气泡</sys:String>
   <sys:String x:Key="Settings_SubTab_PasteHistory">历史粘贴气泡</sys:String>
 
+  <sys:String x:Key="Settings_Section_Skins">气泡皮肤与预览</sys:String>
+  <sys:String x:Key="Skin_Select">选择皮肤即可预览</sys:String>
+  <sys:String x:Key="Skin_Default">经典浅色</sys:String>
+  <sys:String x:Key="Skin_Dark">午夜深色</sys:String>
+  <sys:String x:Key="Skin_Green">薄荷绿</sys:String>
+  <sys:String x:Key="Skin_Current">当前自定义样式</sys:String>
+  <sys:String x:Key="Skin_MySkin">我的皮肤</sys:String>
+  <sys:String x:Key="Skin_Name">皮肤名称（1–60 字）</sys:String>
+  <sys:String x:Key="Skin_Save">存为皮肤</sys:String>
+  <sys:String x:Key="Skin_Import">导入皮肤</sys:String>
+  <sys:String x:Key="Skin_Export">导出皮肤</sys:String>
+  <sys:String x:Key="Skin_ChooseImage">背景图片</sys:String>
+  <sys:String x:Key="Skin_ClearImage">移除图片</sys:String>
+  <sys:String x:Key="Skin_ImageOpacity">图片不透明度</sys:String>
+  <sys:String x:Key="Skin_Hint">可在下方调整样式，再存为皮肤。导出的皮肤包含背景图片，方便分享。点击“保存设置”后应用。</sys:String>
+  <sys:String x:Key="Skin_Added">皮肤已加入列表，点击“保存设置”以保留。</sys:String>
+  <sys:String x:Key="Skin_Exported">皮肤已导出。</sys:String>
+  <sys:String x:Key="Skin_FileFilter">气泡皮肤 (*.bubble-skin.json)|*.bubble-skin.json|JSON (*.json)|*.json</sys:String>
+  <sys:String x:Key="Skin_ImageFilter">图片 (*.png;*.jpg;*.jpeg;*.bmp)|*.png;*.jpg;*.jpeg;*.bmp</sys:String>
+  <sys:String x:Key="Skin_ErrorVersion">暂不支持此皮肤版本。</sys:String>
+  <sys:String x:Key="Skin_ErrorName">请输入 1–60 字的皮肤名称。</sys:String>
+  <sys:String x:Key="Skin_ErrorColors">请输入有效的背景色、文字色和边框色。</sys:String>
+  <sys:String x:Key="Skin_ErrorFont">请使用系统字体名称。</sys:String>
+  <sys:String x:Key="Skin_ErrorSize">皮肤尺寸或图片不透明度超出允许范围。</sys:String>
+  <sys:String x:Key="Skin_ErrorFormat">皮肤文件格式无效，请选择气泡皮肤 JSON 文件。</sys:String>
+  <sys:String x:Key="Skin_ErrorFileSize">皮肤文件不能超过 6 MB。</sys:String>
+  <sys:String x:Key="Skin_ErrorImageSize">图片不能超过 4 MB 或 4096 × 4096 像素。</sys:String>
+  <sys:String x:Key="Skin_ErrorImage">无法读取背景图片，请选择 PNG、JPG 或 BMP 图片。</sys:String>
+
   <sys:String x:Key="Settings_Section_Startup">启动</sys:String>
   <sys:String x:Key="Settings_Section_UILanguage">界面语言</sys:String>
   <sys:String x:Key="Settings_Section_Hotkeys">快捷键</sys:String>

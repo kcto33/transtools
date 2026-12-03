@@ -5,6 +5,7 @@ using System.Windows.Media;
 
 using ScreenTranslator.Interop;
 using ScreenTranslator.Models;
+using ScreenTranslator.Services;
 
 using Screen = System.Windows.Forms.Screen;
 using WpfColor = System.Windows.Media.Color;
@@ -135,8 +136,7 @@ public partial class PasteHistoryWindow : Window
   {
     try
     {
-      var bgColor = (WpfColor)WpfColorConverter.ConvertFromString(_bubbleSettings.BackgroundColor);
-      Chrome.Background = new SolidColorBrush(bgColor);
+      Chrome.Background = BubbleSkinService.CreateBackground(_bubbleSettings);
 
       var borderColor = (WpfColor)WpfColorConverter.ConvertFromString(_bubbleSettings.BorderColor);
       Chrome.BorderBrush = new SolidColorBrush(borderColor);

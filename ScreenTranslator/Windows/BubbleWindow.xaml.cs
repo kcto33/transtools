@@ -70,8 +70,7 @@ public partial class BubbleWindow : Window
     try
     {
       // Apply background color
-      var bgColor = (WpfColor)WpfColorConverter.ConvertFromString(_bubbleSettings.BackgroundColor);
-      Chrome.Background = new SolidColorBrush(bgColor);
+      Chrome.Background = BubbleSkinService.CreateBackground(_bubbleSettings);
 
       // Apply border color
       var borderColor = (WpfColor)WpfColorConverter.ConvertFromString(_bubbleSettings.BorderColor);

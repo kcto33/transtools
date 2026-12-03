@@ -30,6 +30,8 @@ public sealed class AppSettings
   // Paste history window appearance settings
   public BubbleSettings PasteHistoryBubble { get; set; } = new();
 
+  public List<BubbleSkin> CustomBubbleSkins { get; set; } = new();
+
   public FloatingNoteSettings FloatingNotes { get; set; } = new();
 }
 
@@ -58,6 +60,8 @@ public sealed class BubbleSettings
   public double CornerRadius { get; set; } = 8;
   public double Padding { get; set; } = 12;
   public double MaxWidthRatio { get; set; } = 0.45;
+  public string? BackgroundImageBase64 { get; set; }
+  public double BackgroundImageOpacity { get; set; } = 1;
 }
 
 public sealed class LongScreenshotSettings
