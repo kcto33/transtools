@@ -14,6 +14,8 @@ internal sealed record LookupAnswer(
   IReadOnlyList<LookupSource>? Sources = null,
   bool CurrencyConverted = false);
 
+internal sealed record LookupVoiceAnswer(string? Transcript, LookupAnswer? Answer);
+
 internal sealed class LookupException(string messageKey) : Exception(messageKey)
 {
   public string MessageKey { get; } = messageKey;

@@ -94,10 +94,12 @@ public sealed class LookupControllerTests
     Assert.Empty(fixture.Errors);
   });
 
-  [Fact]
-  public Task VoiceRetryUsesTheSameImagesAndReplacesOnlyTheMisheardTurn() => RunOnStaAsync(async () =>
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public Task VoiceRetryUsesTheSameImagesAndReplacesOnlyTheMisheardTurn(bool combinedVoice) => RunOnStaAsync(async () =>
   {
-    using var fixture = new LookupFixture();
+    using var fixture = new LookupFixture(combinedVoice);
     fixture.Regions.Enqueue([MakeScreenshot(50, 210), MakeScreenshot(180, 380)]);
     await fixture.Controller.StartAsync(preferText: false);
     var original = Assert.Single(fixture.Lookups);
@@ -132,7 +134,17 @@ public sealed class LookupControllerTests
     var requests = fixture.Lookups.ToArray();
     Assert.Equal(4, requests.Length);
     Assert.Equal(original.Images, requests[3].Images);
-    Assert.Contains($"User's spoken question:\n{corrected}", requests[3].Text);
+    if (combinedVoice)
+    {
+      Assert.All(requests.Skip(1), request => Assert.True(request.HasAudio));
+      Assert.Equal(0, fixture.LegacyTranscriptionCalls);
+    }
+    else
+    {
+      Assert.All(requests, request => Assert.False(request.HasAudio));
+      Assert.Equal(3, fixture.LegacyTranscriptionCalls);
+      Assert.Contains($"User's spoken question:\n{corrected}", requests[3].Text);
+    }
     Assert.Contains(requests[3].Text, part => part.Contains(accepted, StringComparison.Ordinal));
     Assert.DoesNotContain(requests[3].Text, part => part.Contains(misheard, StringComparison.Ordinal) ||
       part.Contains("Answer 3", StringComparison.Ordinal));
@@ -196,18 +208,21 @@ public sealed class LookupControllerTests
     return completion.Task.WaitAsync(TimeSpan.FromSeconds(10));
   }
 
-  private sealed record LookupRequest(string[] Text, string[] Images);
+  private sealed record LookupRequest(string[] Text, string[] Images, bool HasAudio);
 
   private sealed class LookupFixture : IDisposable
   {
     private readonly HttpClient _http;
     private IntPtr _foreground = new(1);
-    private int _transcriptions;
+    private int _legacyTranscriptions;
+    private int _combinedTranscriptions;
 
-    internal LookupFixture()
+    internal LookupFixture(bool combinedVoice = false)
     {
       var settings = new SettingsService();
       settings.Settings.Lookup.KeyProtected = SecretProtector.ProtectString(Guid.NewGuid().ToString("N"));
+      if (combinedVoice)
+        settings.Settings.Lookup.SpeechModel = "qwen3.8-omni-flash";
       _http = new HttpClient(new Handler(RespondAsync));
       var queries = new LookupQueryService(_http, (_, _) => Task.FromResult<LookupMenuPrice?>(null));
       Controller = new LookupController(settings,
@@ -234,7 +249,8 @@ public sealed class LookupControllerTests
     internal List<LookupBubbleWindow> Windows { get; } = [];
     internal LookupBubbleWindow Bubble => Assert.Single(Windows);
     internal int RegionCaptures { get; private set; }
-    internal int TranscriptionCalls => Volatile.Read(ref _transcriptions);
+    internal int LegacyTranscriptionCalls => Volatile.Read(ref _legacyTranscriptions);
+    internal int TranscriptionCalls => LegacyTranscriptionCalls + Volatile.Read(ref _combinedTranscriptions);
 
     internal void SwitchWindow(int handle)
     {
@@ -271,21 +287,33 @@ public sealed class LookupControllerTests
         var audio = messages[0].GetProperty("content")[0].GetProperty("input_audio").GetProperty("data").GetString();
         Assert.Equal("data:audio/wav;base64,UklGRg==", audio);
         Assert.True(Transcripts.TryDequeue(out var transcript));
-        Interlocked.Increment(ref _transcriptions);
+        Interlocked.Increment(ref _legacyTranscriptions);
         return Response(JsonSerializer.Serialize(new { choices = new[] { new { message = new { content = transcript } } } }),
           "application/json");
       }
 
       var content = messages[1].GetProperty("content").EnumerateArray().ToArray();
+      var audioPart = content.FirstOrDefault(part => part.GetProperty("type").GetString() == "input_audio");
+      var hasAudio = audioPart.ValueKind != JsonValueKind.Undefined;
+      string? combinedTranscript = null;
+      if (hasAudio)
+      {
+        Assert.Equal("data:audio/wav;base64,UklGRg==", audioPart.GetProperty("input_audio").GetProperty("data").GetString());
+        Assert.True(Transcripts.TryDequeue(out combinedTranscript));
+        Interlocked.Increment(ref _combinedTranscriptions);
+      }
       Lookups.Enqueue(new LookupRequest(
         content.Where(part => part.GetProperty("type").GetString() == "text")
           .Select(part => part.GetProperty("text").GetString()!).ToArray(),
         content.Where(part => part.GetProperty("type").GetString() == "image_url")
-          .Select(part => part.GetProperty("image_url").GetProperty("url").GetString()!).ToArray()));
+          .Select(part => part.GetProperty("image_url").GetProperty("url").GetString()!).ToArray(), hasAudio));
       var number = Lookups.Count;
+      var article = $"Answer {number}\nDetails {number}";
+      if (combinedTranscript is not null)
+        article = $"[[ASR]] {combinedTranscript}\n{article}";
       var data = JsonSerializer.Serialize(new
       {
-        choices = new[] { new { delta = new { content = $"Answer {number}\nDetails {number}" } } },
+        choices = new[] { new { delta = new { content = article } } },
       });
       return Response($"data: {data}\n\ndata: [DONE]\n", "text/event-stream");
     }

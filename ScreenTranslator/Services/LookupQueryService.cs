@@ -34,6 +34,65 @@ internal sealed class LookupQueryService
   internal Task<string> TranscribeAsync(LookupSettings settings, byte[] audio, CancellationToken ct) =>
     _qwen.TranscribeAsync(settings, audio, ct);
 
+  internal async Task<LookupVoiceAnswer> QueryVoiceAsync(
+    LookupSettings settings, IReadOnlyList<LookupInput> inputs, IReadOnlyList<LookupTurn> previousTurns,
+    byte[] audio, string preferredCurrency, bool chinese, Action<string> showTranscript, Action<string> showSummary,
+    CancellationToken ct)
+  {
+    ct.ThrowIfCancellationRequested();
+    string? transcript = null;
+    var target = preferredCurrency;
+    LookupVoiceModelAnswer? combined = null;
+    if (QwenLookupClient.SupportsCombinedVoice(settings))
+    {
+      try
+      {
+        var direct = await QueryWithConversionAsync(async (reportSummary, reportAmount) =>
+        {
+          combined = await _qwen.AnswerVoiceAsync(settings, inputs, previousTurns, audio, preferredCurrency, chinese,
+            ReportTranscript, reportSummary, reportAmount, ct).ConfigureAwait(false);
+          if (combined.NoSpeech)
+            return null;
+
+          ReportTranscript(combined.Transcript);
+          return transcript is not null && combined is { NeedsPrimary: false, NeedsInternet: false, Answer.Summary.Length: > 0 }
+            ? combined.Answer : null;
+        }, () => target, menuImage: null, chinese, showSummary, ct).ConfigureAwait(false);
+
+        if (combined is { NoSpeech: true })
+          return new LookupVoiceAnswer(null, null);
+        if (direct is not null)
+          return new LookupVoiceAnswer(transcript, direct);
+      }
+      catch (LookupException ex) when (ex.MessageKey == "Lookup_CheckModel" && transcript is null && !ct.IsCancellationRequested)
+      {
+        // Some compatible endpoints accept a transcription request but reject mixed media.
+      }
+    }
+
+    if (transcript is null)
+      ReportTranscript(await _qwen.TranscribeAsync(settings, audio, ct).ConfigureAwait(false));
+    if (transcript is null)
+      return new LookupVoiceAnswer(null, null);
+
+    var answer = await QueryWithConversionAsync(async (reportSummary, reportAmount) =>
+        await _qwen.AnswerAsync(settings, inputs, previousTurns, transcript, target, chinese, reportSummary, reportAmount,
+          forceSearch: combined?.NeedsInternet == true, ct).ConfigureAwait(false),
+      () => target, menuImage: null, chinese, showSummary, ct).ConfigureAwait(false);
+    return new LookupVoiceAnswer(transcript, answer);
+
+    void ReportTranscript(string? value)
+    {
+      if (transcript is not null || string.IsNullOrWhiteSpace(value))
+        return;
+
+      ct.ThrowIfCancellationRequested();
+      transcript = value;
+      target = LookupCurrency.GetExplicitTarget(value) ?? preferredCurrency;
+      showTranscript(value);
+    }
+  }
+
   internal async Task<LookupAnswer> QueryAsync(
     LookupSettings settings, IReadOnlyList<LookupInput> inputs, IReadOnlyList<LookupTurn> previousTurns,
     string? question, string target, bool chinese, Action<string> showSummary, CancellationToken ct)
@@ -51,6 +110,18 @@ internal sealed class LookupQueryService
         literalAmount, target, chinese, rate);
     }
 
+    var menuImage = question is null && inputs is [{ Image: { } image }] ? image : null;
+    var answer = await QueryWithConversionAsync(async (reportSummary, reportAmount) =>
+        await _qwen.AnswerAsync(settings, inputs, previousTurns, question, target, chinese,
+          reportSummary, reportAmount, forceSearch: false, ct).ConfigureAwait(false),
+      () => target, menuImage, chinese, showSummary, ct).ConfigureAwait(false);
+    return answer ?? throw new LookupException("Lookup_NoAnswer");
+  }
+
+  private async Task<LookupAnswer?> QueryWithConversionAsync(
+    Func<Action<string>, Action<CurrencyAmount>, Task<LookupModelAnswer?>> answerAsync, Func<string> getTarget,
+    byte[]? menuImage, bool chinese, Action<string> showSummary, CancellationToken ct)
+  {
     using var rateLifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
     var workToken = rateLifetime.Token;
     var progressGate = new object();
@@ -61,21 +132,22 @@ internal sealed class LookupQueryService
     CurrencyAmount? reportedAmount = null;
     string? lastShown = null;
     Task<LookupRate?>? conversion = null;
-    var localEvidence = question is null && inputs is [{ Image: { } image }]
-      ? Task.Run(() => _readMenuPrice(image, workToken), workToken)
+    var localEvidence = menuImage is not null
+      ? Task.Run(() => _readMenuPrice(menuImage, workToken), workToken)
       : null;
     var localPreview = localEvidence is null ? Task.CompletedTask : ShowMenuPriceAsync(localEvidence);
 
     try
     {
-      var modelAnswer = await _qwen.AnswerAsync(settings, inputs, previousTurns, question, target, chinese,
-        ShowModelSummary, StartModelConversion, ct).ConfigureAwait(false);
+      var modelAnswer = await answerAsync(ShowModelSummary, StartModelConversion).ConfigureAwait(false);
+      if (modelAnswer is null)
+        return null;
 
       var answer = new LookupAnswer(modelAnswer.Summary, modelAnswer.Details, modelAnswer.Sources);
       if (modelAnswer.Amount is { } amount)
       {
         var rate = conversion is null ? null : await conversion.ConfigureAwait(false);
-        return AddConversion(answer, amount, target, chinese, rate);
+        return AddConversion(answer, amount, getTarget(), chinese, rate);
       }
 
       return localEvidence is null ? answer : await CompleteLocalConversionAsync(answer, localEvidence).ConfigureAwait(false);
@@ -89,7 +161,7 @@ internal sealed class LookupQueryService
         {
           var summary = summaryReady.Task.IsCompletedSuccessfully ? summaryReady.Task.Result : local.Price.Label;
           if (MatchesMenuPrice(summary, local.Price))
-            return AddConversion(new LookupAnswer(summary), local.Price.Amount, target, chinese, local.Rate);
+            return AddConversion(new LookupAnswer(summary), local.Price.Amount, getTarget(), chinese, local.Rate);
         }
       }
       throw;
@@ -110,6 +182,7 @@ internal sealed class LookupQueryService
     {
       lock (progressGate)
       {
+        var target = getTarget();
         if (modelRate is { } fetched && reportedAmount == fetched.Amount)
           ShowIfChanged(AddConversion(new LookupAnswer(summary), fetched.Amount, target, chinese, fetched.Rate).Summary);
         else if (recognizedPrice is { } local && MatchesMenuPrice(summary, local.Price))
@@ -126,23 +199,25 @@ internal sealed class LookupQueryService
     {
       lock (progressGate)
       {
+        var target = getTarget();
         if (reportedAmount != amount)
           modelRate = null;
         reportedAmount = amount;
-        conversion = amount.Code == target ? null : FetchAndShowPriceAsync(amount);
+        conversion = amount.Code == target ? null : FetchAndShowPriceAsync(amount, target);
       }
     }
 
     async Task<LookupAnswer> CompleteLocalConversionAsync(LookupAnswer answer, Task<LookupMenuPrice?> evidence)
     {
       // The model has already shown its conclusion. Only hold the final update briefly for matching local evidence.
+      var target = getTarget();
       try
       {
         var price = await evidence.WaitAsync(LocalEvidenceGrace, ct).ConfigureAwait(false);
         if (price is null || price.Amount.Code == target || !price.IsNamedIn(answer.Summary))
           return answer;
 
-        var rate = await GetQuoteAsync(price.Amount.Code).WaitAsync(LocalQuoteGrace, ct).ConfigureAwait(false);
+        var rate = await GetQuoteAsync(price.Amount.Code, target).WaitAsync(LocalQuoteGrace, ct).ConfigureAwait(false);
         return rate is null ? answer : AddConversion(answer, price.Amount, target, chinese, rate);
       }
       catch (TimeoutException)
@@ -153,11 +228,12 @@ internal sealed class LookupQueryService
 
     async Task ShowMenuPriceAsync(Task<LookupMenuPrice?> evidence)
     {
+      var target = getTarget();
       var price = await evidence.ConfigureAwait(false);
       if (price is null || price.Amount.Code == target)
         return;
 
-      var rate = await GetQuoteAsync(price.Amount.Code).ConfigureAwait(false);
+      var rate = await GetQuoteAsync(price.Amount.Code, target).ConfigureAwait(false);
       if (rate is null)
         return;
 
@@ -177,9 +253,9 @@ internal sealed class LookupQueryService
       }
     }
 
-    async Task<LookupRate?> FetchAndShowPriceAsync(CurrencyAmount amount)
+    async Task<LookupRate?> FetchAndShowPriceAsync(CurrencyAmount amount, string target)
     {
-      var rate = await GetQuoteAsync(amount.Code).ConfigureAwait(false);
+      var rate = await GetQuoteAsync(amount.Code, target).ConfigureAwait(false);
       if (rate is not null)
       {
         lock (progressGate)
@@ -197,7 +273,7 @@ internal sealed class LookupQueryService
       return rate;
     }
 
-    Task<LookupRate?> GetQuoteAsync(string code)
+    Task<LookupRate?> GetQuoteAsync(string code, string target)
     {
       lock (progressGate)
       {

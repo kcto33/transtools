@@ -27,7 +27,7 @@ internal sealed class LookupController : IDisposable
     public CancellationTokenSource Lifetime { get; } = new();
     public CancellationTokenSource? Request { get; set; }
     public SelectionDraft? Draft { get; set; }
-    public bool VoiceActive { get; set; }
+    public CancellationTokenSource? VoiceOperation { get; set; }
     public string? LastQuestion { get; set; }
     public string? LastSummary { get; set; }
     public string? VoiceSummary { get; set; }
@@ -109,13 +109,12 @@ internal sealed class LookupController : IDisposable
       return;
     }
 
-    if (session.VoiceActive || session.Draft is not null || (replaceQuestion && session.LastQuestion is null))
+    if (session.VoiceOperation is not null || session.Draft is not null || (replaceQuestion && session.LastQuestion is null))
       return;
 
-    session.VoiceActive = true;
     var ct = session.Lifetime.Token;
     using var releaseLifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
-    string? question = null;
+    session.VoiceOperation = releaseLifetime;
     try
     {
       var release = waitForRelease(releaseLifetime.Token);
@@ -140,13 +139,7 @@ internal sealed class LookupController : IDisposable
         return;
 
       session.Bubble.SetVoiceActivity("Lookup_VoiceTranscribing");
-      question = await _queries.TranscribeAsync(_settings.Settings.Lookup, audio, ct);
-      ct.ThrowIfCancellationRequested();
-      if (string.IsNullOrWhiteSpace(question))
-      {
-        _showStatus(LocalizationService.S("Lookup_NoSpeech"));
-        return;
-      }
+      await SubmitVoiceAsync(session, audio, replaceQuestion, releaseLifetime);
     }
     catch (OperationCanceledException) when (ct.IsCancellationRequested)
     {
@@ -159,38 +152,79 @@ internal sealed class LookupController : IDisposable
     finally
     {
       releaseLifetime.Cancel();
-      session.VoiceActive = false;
-      if (ReferenceEquals(_session, session))
-        session.Bubble.SetVoiceActivity(null);
+      EndVoiceOperation(session, releaseLifetime);
     }
+  }
 
-    if (question is not null && !ct.IsCancellationRequested && ReferenceEquals(_session, session))
+  private Task SubmitVoiceAsync(Session session, byte[] audio, bool replaceQuestion, CancellationTokenSource operation)
+  {
+    var settings = _settings.Settings.Lookup;
+    var input = session.Inputs.ToArray();
+    var chinese = LocalizationService.Instance.CurrentLanguage == "zh-CN";
+    var preferred = PreferredCurrency(settings);
+    var beforeVoice = replaceQuestion ? session.SummaryBeforeVoice : session.LastSummary;
+    var history = session.Turns.ToList();
+    if (!replaceQuestion && session.LastQuestion is { } previousQuestion && session.VoiceSummary is { } previousAnswer)
     {
-      if (!replaceQuestion)
-      {
-        if (session.LastQuestion is { } previousQuestion && session.VoiceSummary is { } previousAnswer)
-        {
-          session.Turns.Add(new LookupTurn(previousQuestion, previousAnswer));
-          if (session.Turns.Count > 4)
-            session.Turns.RemoveAt(0);
-        }
-        session.SummaryBeforeVoice = session.LastSummary;
-      }
-      else
-      {
-        session.LastSummary = session.SummaryBeforeVoice;
-      }
-
-      session.LastQuestion = question;
-      session.VoiceSummary = null;
-      session.Bubble.SetVoiceTranscript(question);
-      await SubmitAsync(session, question, learnPreference: true);
+      history.Add(new LookupTurn(previousQuestion, previousAnswer));
+      if (history.Count > 4)
+        history.RemoveAt(0);
     }
+    var turns = GetVoiceContext(history, beforeVoice);
+    string? question = null;
+
+    return RunQueryAsync(session, async (showSummary, ct) =>
+    {
+      var reply = await _queries.QueryVoiceAsync(settings, input, turns, audio, preferred, chinese,
+        transcript => _ = session.Bubble.Dispatcher.InvokeAsync(() => CommitTranscript(transcript, ct)), showSummary, ct)
+        .ConfigureAwait(false);
+
+      await session.Bubble.Dispatcher.InvokeAsync(() =>
+      {
+        if (reply.Transcript is { } transcript)
+          CommitTranscript(transcript, ct);
+        else if (!ct.IsCancellationRequested && ReferenceEquals(_session, session))
+          _showStatus(LocalizationService.S("Lookup_NoSpeech"));
+      });
+      return reply.Answer;
+    }, result =>
+    {
+      session.VoiceSummary = result.Summary;
+      if (question is not null && LookupCurrency.GetExplicitTarget(question) is { } explicitTarget &&
+          result.CurrencyConverted && LookupCurrency.ObservePreference(settings, explicitTarget))
+        _settings.Save();
+    });
+
+    void CommitTranscript(string transcript, CancellationToken ct)
+    {
+      if (question is not null || ct.IsCancellationRequested || !ReferenceEquals(_session, session))
+        return;
+
+      question = transcript;
+      session.Turns.Clear();
+      session.Turns.AddRange(history);
+      session.SummaryBeforeVoice = beforeVoice;
+      session.LastSummary = beforeVoice;
+      session.LastQuestion = transcript;
+      session.VoiceSummary = null;
+      session.Bubble.SetVoiceTranscript(transcript);
+      EndVoiceOperation(session, operation);
+    }
+  }
+
+  private void EndVoiceOperation(Session session, CancellationTokenSource operation)
+  {
+    if (!ReferenceEquals(session.VoiceOperation, operation))
+      return;
+
+    session.VoiceOperation = null;
+    if (ReferenceEquals(_session, session))
+      session.Bubble.SetVoiceActivity(null);
   }
 
   private async Task AddSelectionAsync(Session session)
   {
-    if (_selecting || session.VoiceActive || !ReferenceEquals(session, _session))
+    if (_selecting || session.VoiceOperation is not null || !ReferenceEquals(session, _session))
       return;
 
     if (session.Draft is null)
@@ -300,7 +334,30 @@ internal sealed class LookupController : IDisposable
     }
   }
 
-  private async Task SubmitAsync(Session session, string? question, bool learnPreference = false)
+  private Task SubmitAsync(Session session, string? question)
+  {
+    var settings = _settings.Settings.Lookup;
+    var target = (question is null ? null : LookupCurrency.GetExplicitTarget(question)) ?? PreferredCurrency(settings);
+    var chinese = LocalizationService.Instance.CurrentLanguage == "zh-CN";
+    var inputs = session.Inputs.ToArray();
+    var turns = GetVoiceContext(session.Turns, question is null ? null : session.SummaryBeforeVoice);
+    return RunQueryAsync(session, async (showSummary, ct) =>
+      await _queries.QueryAsync(settings, inputs, turns, question, target, chinese, showSummary, ct).ConfigureAwait(false),
+      result =>
+      {
+        if (question is not null)
+          session.VoiceSummary = result.Summary;
+      });
+  }
+
+  private static LookupTurn[] GetVoiceContext(IReadOnlyList<LookupTurn> history, string? previousSummary) =>
+    history.Count == 0 && previousSummary is not null ? [new LookupTurn(string.Empty, previousSummary)] : history.ToArray();
+
+  private static string PreferredCurrency(LookupSettings settings) =>
+    LookupCurrency.IsCode(settings.PreferredCurrency) ? settings.PreferredCurrency : LookupSettings.DefaultCurrency;
+
+  private async Task RunQueryAsync(Session session, Func<Action<string>, CancellationToken, Task<LookupAnswer?>> query,
+    Action<LookupAnswer> accept)
   {
     if (!ReferenceEquals(session, _session))
       return;
@@ -311,29 +368,15 @@ internal sealed class LookupController : IDisposable
     var ct = request.Token;
     session.Bubble.SetQueryRunning(true);
 
-    var settings = _settings.Settings.Lookup;
-    var explicitTarget = question is null ? null : LookupCurrency.GetExplicitTarget(question);
-    var preferred = LookupCurrency.IsCode(settings.PreferredCurrency) ? settings.PreferredCurrency : LookupSettings.DefaultCurrency;
-    var target = explicitTarget ?? preferred;
-    var chinese = LocalizationService.Instance.CurrentLanguage == "zh-CN";
-    var inputs = session.Inputs.ToArray();
-    var turns = session.Turns.ToArray();
-    if (turns.Length == 0 && question is not null && session.SummaryBeforeVoice is { } summary)
-      turns = [new LookupTurn(string.Empty, summary)];
-
     try
     {
-      var result = await Task.Run(() =>
-        _queries.QueryAsync(settings, inputs, turns, question, target, chinese, ShowSummary, ct), ct);
-      if (ct.IsCancellationRequested || !ReferenceEquals(session, _session))
+      var result = await Task.Run(() => query(ShowSummary, ct), ct);
+      if (result is null || ct.IsCancellationRequested || !ReferenceEquals(session, _session))
         return;
 
       session.Bubble.SetAnswer(result);
       session.LastSummary = result.Summary;
-      if (question is not null)
-        session.VoiceSummary = result.Summary;
-      if (learnPreference && explicitTarget is not null && result.CurrencyConverted && LookupCurrency.ObservePreference(settings, explicitTarget))
-        _settings.Save();
+      accept(result);
     }
     catch (OperationCanceledException) when (ct.IsCancellationRequested)
     {
