@@ -41,14 +41,21 @@ public sealed partial class LookupBubbleWindow : Window
   private bool _expanded;
   private bool _queryRunning;
   private bool _selecting;
+  private bool _supplementing;
+  private bool _canSubmitSelections;
   private bool _recording;
   private int _voiceMouseKey;
+  private string _voiceTranscript = string.Empty;
   private string? _voiceStatus;
+  private WpfButton? _voiceHoldButton;
   private TaskCompletionSource<bool>? _voiceHold;
   private LookupAnswer _answer = new("…");
 
   internal event EventHandler? AddSelectionRequested;
+  internal event EventHandler? SubmitSelectionsRequested;
+  internal event EventHandler? CancelSelectionsRequested;
   internal event Action<Task<bool>>? VoiceHoldStarted;
+  internal event Action<Task<bool>>? VoiceRetryHoldStarted;
 
   internal LookupBubbleWindow(LookupSettings settings, BubbleSettings? appearance, Func<IntPtr>? getForegroundWindow = null)
   {
@@ -147,6 +154,44 @@ public sealed partial class LookupBubbleWindow : Window
     Refresh();
   }
 
+  internal void SetSupplementMode(int? selectionCount, bool canSubmit = false, string? lookupHotkey = null)
+  {
+    var wasSupplementing = _supplementing;
+    _supplementing = selectionCount.HasValue;
+    _canSubmitSelections = canSubmit;
+    SupplementStatus.Text = selectionCount is { } count
+      ? string.IsNullOrWhiteSpace(lookupHotkey)
+        ? string.Format(LocalizationService.S("Lookup_SupplementCount", "Selected {0}"), count)
+        : string.Format(LocalizationService.S("Lookup_SupplementShortcut", "Selected {0} · Add with {1}"), count, lookupHotkey)
+      : string.Empty;
+
+    if (wasSupplementing != _supplementing)
+    {
+      AddSelectionButton.SetResourceReference(WpfButton.ContentProperty,
+        _supplementing ? "Lookup_AddAnotherSelection" : "Lookup_AddSelection");
+      if (_supplementing)
+      {
+        StopDismissalMonitoring();
+        FinishVoiceHold(send: false);
+      }
+      else if (IsVisible)
+      {
+        StartDismissalMonitoring();
+      }
+    }
+
+    Refresh();
+  }
+
+  internal void SetVoiceTranscript(string transcript)
+  {
+    if (_voiceTranscript == transcript)
+      return;
+    _voiceTranscript = transcript;
+    VoiceTranscriptText.Text = transcript;
+    Refresh();
+  }
+
   internal void SetVoiceActivity(string? statusKey, bool recording = false)
   {
     _voiceStatus = statusKey is null ? null : LocalizationService.S(statusKey);
@@ -173,7 +218,7 @@ public sealed partial class LookupBubbleWindow : Window
 
   private void StartDismissalMonitoring()
   {
-    if (_foregroundTimer.IsEnabled)
+    if (_supplementing || _foregroundTimer.IsEnabled)
       return;
 
     // A no-activate bubble observes the host window instead of owning keyboard focus.
@@ -266,7 +311,9 @@ public sealed partial class LookupBubbleWindow : Window
 
   private void Refresh()
   {
-    var hasDetails = _answer.Details.Length > 0 || _answer.Sources is { Count: > 0 } || _answer.Summary.Length > 55;
+    var hasVoiceTranscript = !string.IsNullOrWhiteSpace(_voiceTranscript);
+    var hasDetails = !_supplementing && (hasVoiceTranscript || _answer.Details.Length > 0 ||
+      _answer.Sources is { Count: > 0 } || _answer.Summary.Length > 55);
     var showingDetails = hasDetails && _expanded;
     if (Summary.Text != _answer.Summary)
       Summary.Text = _answer.Summary;
@@ -282,22 +329,36 @@ public sealed partial class LookupBubbleWindow : Window
     if (!ReferenceEquals(SourceList.ItemsSource, _answer.Sources))
       SourceList.ItemsSource = _answer.Sources;
     DetailsPanel.Visibility = showingDetails ? Visibility.Visible : Visibility.Collapsed;
+    VoiceTranscriptPanel.Visibility = hasVoiceTranscript ? Visibility.Visible : Visibility.Collapsed;
 
-    Actions.Visibility = _hoverVisible || showingDetails || _voiceStatus is not null || _voiceHold is not null
+    var supplementVisibility = _supplementing ? Visibility.Visible : Visibility.Collapsed;
+    SupplementStatus.Visibility = supplementVisibility;
+    SubmitSelectionsButton.Visibility = supplementVisibility;
+    CancelSelectionsButton.Visibility = supplementVisibility;
+    SubmitSelectionsButton.IsEnabled = _canSubmitSelections && !_selecting;
+    CancelSelectionsButton.IsEnabled = !_selecting;
+    Actions.Visibility = _supplementing || _hoverVisible || showingDetails || _voiceStatus is not null || _voiceHold is not null
       ? Visibility.Visible : Visibility.Collapsed;
-    AddSelectionButton.IsEnabled = !_selecting && _voiceStatus is null;
-    VoiceButton.IsEnabled = !_selecting && (_voiceStatus is null || _voiceHold is not null);
+    AddSelectionButton.IsEnabled = !_selecting && _voiceStatus is null && _voiceHold is null;
+    var voiceAvailable = !_supplementing && !_selecting && _voiceStatus is null && _voiceHold is null;
+    VoiceButton.Visibility = _supplementing ? Visibility.Collapsed : Visibility.Visible;
+    VoiceButton.IsEnabled = voiceAvailable || ReferenceEquals(_voiceHoldButton, VoiceButton);
+    VoiceRetryButton.IsEnabled = (showingDetails && hasVoiceTranscript && voiceAvailable) ||
+      ReferenceEquals(_voiceHoldButton, VoiceRetryButton);
     VoiceGlyph.Text = _recording ? "\uE71A" : "\uE720";
     var voiceLabel = LocalizationService.S(_recording ? "Lookup_VoiceStop" : "Lookup_VoiceStart");
     VoiceButton.ToolTip = voiceLabel;
     AutomationProperties.SetName(VoiceButton, voiceLabel);
+    VoiceRetryButton.ToolTip = LocalizationService.S(ReferenceEquals(_voiceHoldButton, VoiceRetryButton)
+      ? "Lookup_VoiceStop" : "Lookup_VoiceRetry");
     var activity = _voiceStatus ?? string.Empty;
     if (ActivityText.Text != activity)
       ActivityText.Text = activity;
     ActivityText.Visibility = _voiceStatus is null ? Visibility.Collapsed : Visibility.Visible;
 
     _dismissTimer.Stop();
-    if (IsVisible && !_hoverVisible && !showingDetails && !_queryRunning && !_selecting && _voiceStatus is null && _voiceHold is null)
+    if (IsVisible && !_supplementing && !_hoverVisible && !showingDetails && !_queryRunning && !_selecting &&
+        _voiceStatus is null && _voiceHold is null)
       _dismissTimer.Start();
   }
 
@@ -316,7 +377,7 @@ public sealed partial class LookupBubbleWindow : Window
     if (size.Width < 1 || size.Height < 1)
       return;
 
-    var keepAnchor = !reanchor && _placed && (_hoverVisible || _expanded || _voiceStatus is not null);
+    var keepAnchor = !reanchor && _placed && (_supplementing || _hoverVisible || _expanded || _voiceStatus is not null);
     var position = keepAnchor
       ? ClampToWorkingArea(hasRect ? currentRect.Left : _placedPos.X, hasRect ? currentRect.Top : _placedPos.Y, size, work)
       : BubblePlacementService.Place(_anchor, size, work);
@@ -370,17 +431,25 @@ public sealed partial class LookupBubbleWindow : Window
 
   private void AddSelection_Click(object sender, RoutedEventArgs e) => AddSelectionRequested?.Invoke(this, EventArgs.Empty);
 
+  private void SubmitSelections_Click(object sender, RoutedEventArgs e) => SubmitSelectionsRequested?.Invoke(this, EventArgs.Empty);
+
+  private void CancelSelections_Click(object sender, RoutedEventArgs e) => CancelSelectionsRequested?.Invoke(this, EventArgs.Empty);
+
   private void Voice_PreviewMouseLeftButtonDown(object sender, WpfMouseButtonEventArgs e)
   {
     e.Handled = true;
-    if (_voiceHold is not null || VoiceHoldStarted is not { } started)
+    if (_voiceHold is not null || sender is not WpfButton { IsEnabled: true } button)
       return;
 
+    var started = ReferenceEquals(button, VoiceRetryButton) ? VoiceRetryHoldStarted : VoiceHoldStarted;
+    if (started is null)
+      return;
     var hold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
     _voiceHold = hold;
+    _voiceHoldButton = button;
     _voiceMouseKey = NativeMethods.GetSystemMetrics(NativeMethods.SM_SWAPBUTTON) != 0
       ? NativeMethods.VK_RBUTTON : NativeMethods.VK_LBUTTON;
-    VoiceButton.CaptureMouse();
+    button.CaptureMouse();
     if (!ReferenceEquals(_voiceHold, hold))
       return;
 
@@ -393,10 +462,15 @@ public sealed partial class LookupBubbleWindow : Window
   private void Voice_PreviewMouseLeftButtonUp(object sender, WpfMouseButtonEventArgs e)
   {
     e.Handled = true;
-    FinishVoiceHold(send: true);
+    if (ReferenceEquals(sender, _voiceHoldButton))
+      FinishVoiceHold(send: true);
   }
 
-  private void Voice_LostMouseCapture(object sender, WpfMouseEventArgs e) => FinishVoiceHold(send: false);
+  private void Voice_LostMouseCapture(object sender, WpfMouseEventArgs e)
+  {
+    if (ReferenceEquals(sender, _voiceHoldButton))
+      FinishVoiceHold(send: false);
+  }
 
   private void OnVoiceReleaseTimerTick(object? sender, EventArgs e)
   {
@@ -410,11 +484,13 @@ public sealed partial class LookupBubbleWindow : Window
     if (_voiceHold is not { } hold)
       return;
 
+    var button = _voiceHoldButton;
     _voiceHold = null;
+    _voiceHoldButton = null;
     _voiceReleaseTimer.Stop();
     hold.TrySetResult(send);
-    if (VoiceButton.IsMouseCaptured)
-      VoiceButton.ReleaseMouseCapture();
+    if (button?.IsMouseCaptured == true)
+      button.ReleaseMouseCapture();
     if (IsVisible)
       Refresh();
   }

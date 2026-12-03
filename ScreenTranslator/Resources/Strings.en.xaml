@@ -22,10 +22,17 @@
   <sys:String x:Key="Lookup_OverlayHint">Drag to look up a region. Hold Shift for several regions. Esc cancels.</sys:String>
   <sys:String x:Key="Lookup_OverlayAdding">Drag more regions. Release Shift or press Enter to submit. Backspace removes the last region.</sys:String>
   <sys:String x:Key="Lookup_AddSelection">＋ Add selection</sys:String>
+  <sys:String x:Key="Lookup_AddAnotherSelection">Add</sys:String>
+  <sys:String x:Key="Lookup_SubmitSelections">Submit</sys:String>
+  <sys:String x:Key="Lookup_CancelSelections">Cancel</sys:String>
+  <sys:String x:Key="Lookup_SupplementCount">Selected {0}</sys:String>
+  <sys:String x:Key="Lookup_SupplementShortcut">Selected {0} · Add with {1}</sys:String>
   <sys:String x:Key="Lookup_Expand">Expand details</sys:String>
   <sys:String x:Key="Lookup_Collapse">Collapse details</sys:String>
   <sys:String x:Key="Lookup_Close">End lookup</sys:String>
   <sys:String x:Key="Lookup_VoiceStart">Hold to speak, release to send</sys:String>
+  <sys:String x:Key="Lookup_VoiceRetry">Hold to retry</sys:String>
+  <sys:String x:Key="Lookup_VoiceTranscript">Heard by the app</sys:String>
   <sys:String x:Key="Lookup_VoiceStop">Release to send voice question</sys:String>
   <sys:String x:Key="Lookup_VoiceStarting">Opening the microphone…</sys:String>
   <sys:String x:Key="Lookup_VoiceRecording">Recording, release to send…</sys:String>

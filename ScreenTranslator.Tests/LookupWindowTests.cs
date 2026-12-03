@@ -103,6 +103,39 @@ public sealed class LookupWindowTests
   }
 
   [Fact]
+  public async Task VoiceTranscriptCanBeExpandedAndRetriedWithASeparateHold()
+  {
+    var retries = new List<Task<bool>>();
+    await WithBubbleAsync(bubble =>
+    {
+      bubble.SetAnswer(new LookupAnswer("Short answer"));
+      bubble.SetVoiceTranscript("Recognized question");
+      var details = (WpfScrollViewer)bubble.FindName("DetailsPanel");
+      var transcript = (WpfTextBlock)bubble.FindName("VoiceTranscriptText");
+      var retry = (WpfButton)bubble.FindName("VoiceRetryButton");
+      var mic = (WpfButton)bubble.FindName("VoiceButton");
+      bubble.VoiceHoldStarted += _ => throw new InvalidOperationException("A retry started the ordinary voice hold.");
+      bubble.VoiceRetryHoldStarted += retries.Add;
+
+      Assert.Equal(Visibility.Collapsed, details.Visibility);
+      Assert.False(retry.IsEnabled);
+      ToggleDetails(bubble);
+      Assert.Equal(Visibility.Visible, details.Visibility);
+      Assert.Equal("Recognized question", transcript.Text);
+      Assert.True(retry.IsEnabled);
+
+      RaiseVoiceButtonEvent(retry, UIElement.PreviewMouseLeftButtonDownEvent);
+      var hold = Assert.Single(retries);
+      RaiseVoiceButtonEvent(mic, UIElement.PreviewMouseLeftButtonUpEvent);
+      Assert.False(hold.IsCompleted);
+      RaiseVoiceButtonEvent(retry, UIElement.PreviewMouseLeftButtonUpEvent);
+      Assert.True(hold.IsCompletedSuccessfully);
+    });
+
+    Assert.True(await Assert.Single(retries).WaitAsync(TimeSpan.FromSeconds(2)));
+  }
+
+  [Fact]
   public Task OnlyAnOutsideMouseDownDismissesTheBubble() => WithBubbleAsync(bubble =>
   {
     var otherWindow = new IntPtr(1);
@@ -160,6 +193,49 @@ public sealed class LookupWindowTests
       foreground = new IntPtr(3);
       bubble.CheckForegroundWindow();
       Assert.True(closed);
+    }, () => foreground);
+  }
+
+  [Fact]
+  public Task SupplementModeKeepsTheBubbleAcrossFocusChangesUntilItEnds()
+  {
+    var foreground = new IntPtr(1);
+    return WithBubbleAsync(bubble =>
+    {
+      bubble.ShowAt(TestAnchor());
+      var status = (WpfTextBlock)bubble.FindName("SupplementStatus");
+      var submit = (WpfButton)bubble.FindName("SubmitSelectionsButton");
+      var mic = (WpfButton)bubble.FindName("VoiceButton");
+      bubble.ObserveMouseInput(NativeMethods.WM_LBUTTONDOWN, new IntPtr(2));
+      bubble.SetSupplementMode(1, lookupHotkey: "Ctrl+Alt+Q");
+      DrainDispatcher(bubble);
+      Assert.True(bubble.IsVisible);
+      Assert.Contains("Ctrl+Alt+Q", status.Text);
+      Assert.False(submit.IsEnabled);
+      Assert.False(mic.IsEnabled);
+
+      foreground = new IntPtr(2);
+      bubble.CheckForegroundWindow();
+      bubble.ObserveMouseInput(NativeMethods.WM_LBUTTONDOWN, new IntPtr(2));
+      DrainDispatcher(bubble);
+      Assert.True(bubble.IsVisible);
+
+      bubble.Hide();
+      bubble.ShowAt(TestAnchor());
+      bubble.SetSupplementMode(2, canSubmit: true, lookupHotkey: "Ctrl+Alt+Q");
+      Assert.Contains("2", status.Text);
+      Assert.True(submit.IsEnabled);
+      bubble.SetSelecting(true);
+      Assert.False(submit.IsEnabled);
+      bubble.SetSelecting(false);
+
+      bubble.SetSupplementMode(null);
+      Assert.Equal(Visibility.Collapsed, status.Visibility);
+      bubble.CheckForegroundWindow();
+      Assert.True(bubble.IsVisible);
+      foreground = new IntPtr(3);
+      bubble.CheckForegroundWindow();
+      Assert.False(bubble.IsVisible);
     }, () => foreground);
   }
 

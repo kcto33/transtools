@@ -53,6 +53,18 @@
       <ScrollViewer x:Name="DetailsPanel" VerticalScrollBarVisibility="Auto" MaxHeight="170"
                     Visibility="Collapsed" Margin="0,6,0,0">
         <StackPanel>
+          <StackPanel x:Name="VoiceTranscriptPanel" Visibility="Collapsed" Margin="0,0,0,5">
+            <DockPanel>
+              <Button x:Name="VoiceRetryButton" Style="{StaticResource LookupButton}" DockPanel.Dock="Right"
+                      Content="{DynamicResource Lookup_VoiceRetry}"
+                      PreviewMouseLeftButtonDown="Voice_PreviewMouseLeftButtonDown"
+                      PreviewMouseLeftButtonUp="Voice_PreviewMouseLeftButtonUp"
+                      LostMouseCapture="Voice_LostMouseCapture" />
+              <TextBlock Text="{DynamicResource Lookup_VoiceTranscript}" FontSize="11" Opacity="0.7"
+                         VerticalAlignment="Center" TextWrapping="Wrap" />
+            </DockPanel>
+            <TextBlock x:Name="VoiceTranscriptText" TextWrapping="Wrap" />
+          </StackPanel>
           <TextBlock x:Name="DetailsText" TextWrapping="Wrap" Opacity="0.9" />
           <ItemsControl x:Name="SourceList">
             <ItemsControl.ItemTemplate>
@@ -66,6 +78,8 @@
           </ItemsControl>
         </StackPanel>
       </ScrollViewer>
+      <TextBlock x:Name="SupplementStatus" Margin="0,5,0,0" TextWrapping="Wrap" Opacity="0.7"
+                 FontSize="11" Visibility="Collapsed" />
       <DockPanel x:Name="Actions" Margin="0,5,0,0" Visibility="Collapsed">
         <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
           <Button x:Name="VoiceButton" Style="{StaticResource LookupButton}"
@@ -80,8 +94,15 @@
             <TextBlock Text="&#xE711;" FontFamily="Segoe MDL2 Assets" FontSize="12" />
           </Button>
         </StackPanel>
-        <Button x:Name="AddSelectionButton" Style="{StaticResource LookupButton}"
-                Click="AddSelection_Click" Content="{DynamicResource Lookup_AddSelection}" HorizontalAlignment="Left" />
+        <WrapPanel>
+          <Button x:Name="AddSelectionButton" Style="{StaticResource LookupButton}"
+                  Click="AddSelection_Click" Content="{DynamicResource Lookup_AddSelection}" />
+          <Button x:Name="SubmitSelectionsButton" Style="{StaticResource LookupButton}"
+                  Click="SubmitSelections_Click" Content="{DynamicResource Lookup_SubmitSelections}"
+                  FontWeight="SemiBold" Visibility="Collapsed" />
+          <Button x:Name="CancelSelectionsButton" Style="{StaticResource LookupButton}"
+                  Click="CancelSelections_Click" Content="{DynamicResource Lookup_CancelSelections}" Visibility="Collapsed" />
+        </WrapPanel>
       </DockPanel>
       <TextBlock x:Name="ActivityText" Margin="0,3,0,0" TextWrapping="Wrap" Opacity="0.7"
                  FontSize="11" Visibility="Collapsed" />
