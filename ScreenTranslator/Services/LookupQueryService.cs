@@ -34,9 +34,16 @@ internal sealed class LookupQueryService
   internal Task<string> TranscribeAsync(LookupSettings settings, byte[] audio, CancellationToken ct) =>
     _qwen.TranscribeAsync(settings, audio, ct);
 
+  internal Task<LookupVoiceAnswer> QueryVoiceAsync(
+    LookupSettings settings, IReadOnlyList<LookupInput> inputs, IReadOnlyList<LookupTurn> previousTurns,
+    byte[] audio, string preferredCurrency, bool chinese, Action<string> showTranscript, Action<string> showSummary,
+    CancellationToken ct) =>
+    QueryVoiceAsync(settings, inputs, previousTurns, audio, preferredCurrency, chinese, showTranscript, showSummary, null, ct);
+
   internal async Task<LookupVoiceAnswer> QueryVoiceAsync(
     LookupSettings settings, IReadOnlyList<LookupInput> inputs, IReadOnlyList<LookupTurn> previousTurns,
     byte[] audio, string preferredCurrency, bool chinese, Action<string> showTranscript, Action<string> showSummary,
+    Action? requireSearch,
     CancellationToken ct)
   {
     ct.ThrowIfCancellationRequested();
@@ -75,10 +82,11 @@ internal sealed class LookupQueryService
     if (transcript is null)
       return new LookupVoiceAnswer(null, null);
 
-    var answer = await QueryWithConversionAsync(async (reportSummary, reportAmount) =>
-        await _qwen.AnswerAsync(settings, inputs, previousTurns, transcript, target, chinese, reportSummary, reportAmount,
-          forceSearch: combined?.NeedsInternet == true, ct).ConfigureAwait(false),
-      () => target, menuImage: null, chinese, showSummary, ct).ConfigureAwait(false);
+    var forceSearch = combined?.NeedsInternet == true;
+    if (forceSearch)
+      requireSearch?.Invoke();
+    var answer = await QueryAsync(settings, inputs, previousTurns, transcript, target, chinese, showSummary, forceSearch, ct)
+      .ConfigureAwait(false);
     return new LookupVoiceAnswer(transcript, answer);
 
     void ReportTranscript(string? value)
@@ -93,9 +101,14 @@ internal sealed class LookupQueryService
     }
   }
 
+  internal Task<LookupAnswer> QueryAsync(
+    LookupSettings settings, IReadOnlyList<LookupInput> inputs, IReadOnlyList<LookupTurn> previousTurns,
+    string? question, string target, bool chinese, Action<string> showSummary, CancellationToken ct) =>
+    QueryAsync(settings, inputs, previousTurns, question, target, chinese, showSummary, forceSearch: false, ct);
+
   internal async Task<LookupAnswer> QueryAsync(
     LookupSettings settings, IReadOnlyList<LookupInput> inputs, IReadOnlyList<LookupTurn> previousTurns,
-    string? question, string target, bool chinese, Action<string> showSummary, CancellationToken ct)
+    string? question, string target, bool chinese, Action<string> showSummary, bool forceSearch, CancellationToken ct)
   {
     ct.ThrowIfCancellationRequested();
     if (question is null && inputs.Count == 1 && inputs[0].Text is { } text &&
@@ -113,7 +126,7 @@ internal sealed class LookupQueryService
     var menuImage = question is null && inputs is [{ Image: { } image }] ? image : null;
     var answer = await QueryWithConversionAsync(async (reportSummary, reportAmount) =>
         await _qwen.AnswerAsync(settings, inputs, previousTurns, question, target, chinese,
-          reportSummary, reportAmount, forceSearch: false, ct).ConfigureAwait(false),
+          reportSummary, reportAmount, forceSearch, ct).ConfigureAwait(false),
       () => target, menuImage, chinese, showSummary, ct).ConfigureAwait(false);
     return answer ?? throw new LookupException("Lookup_NoAnswer");
   }

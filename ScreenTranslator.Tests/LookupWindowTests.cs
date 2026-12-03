@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.IO;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -11,6 +12,8 @@ using ScreenTranslator.Windows;
 using Xunit;
 using Screen = System.Windows.Forms.Screen;
 using WpfButton = System.Windows.Controls.Button;
+using WpfImage = System.Windows.Controls.Image;
+using WpfItemsControl = System.Windows.Controls.ItemsControl;
 using WpfMouse = System.Windows.Input.Mouse;
 using WpfMouseButton = System.Windows.Input.MouseButton;
 using WpfMouseButtonEventArgs = System.Windows.Input.MouseButtonEventArgs;
@@ -207,7 +210,7 @@ public sealed class LookupWindowTests
       var submit = (WpfButton)bubble.FindName("SubmitSelectionsButton");
       var mic = (WpfButton)bubble.FindName("VoiceButton");
       bubble.ObserveMouseInput(NativeMethods.WM_LBUTTONDOWN, new IntPtr(2));
-      bubble.SetSupplementMode(1, lookupHotkey: "Ctrl+Alt+Q");
+      bubble.SetSupplementMode([new LookupInput("First selection")], lookupHotkey: "Ctrl+Alt+Q");
       DrainDispatcher(bubble);
       Assert.True(bubble.IsVisible);
       Assert.Contains("Ctrl+Alt+Q", status.Text);
@@ -222,7 +225,8 @@ public sealed class LookupWindowTests
 
       bubble.Hide();
       bubble.ShowAt(TestAnchor());
-      bubble.SetSupplementMode(2, canSubmit: true, lookupHotkey: "Ctrl+Alt+Q");
+      bubble.SetSupplementMode([new LookupInput("First selection"), new LookupInput("Second selection")],
+        canSubmit: true, lookupHotkey: "Ctrl+Alt+Q");
       Assert.Contains("2", status.Text);
       Assert.True(submit.IsEnabled);
       bubble.SetSelecting(true);
@@ -238,6 +242,94 @@ public sealed class LookupWindowTests
       Assert.False(bubble.IsVisible);
     }, () => foreground);
   }
+
+  [Fact]
+  public Task SupplementPreviewShowsSelectionContentsAndRemovesTheExactItem() => WithBubbleAsync(bubble =>
+  {
+    var firstText = new LookupInput("Selected words\nSecond line");
+    var duplicateText = new LookupInput(firstText.Text);
+    var capture = new LookupInput(null, CreateScreenshot(), "image/png");
+    var unreadable = new LookupInput(null, [0xFF, 0x00], "image/png");
+    var preview = (WpfButton)bubble.FindName("PreviewSelectionsButton");
+    var panel = (WpfScrollViewer)bubble.FindName("SelectionPreviewPanel");
+    var list = (WpfItemsControl)bubble.FindName("SelectionPreviewList");
+    var empty = (WpfTextBlock)bubble.FindName("EmptySelectionPreview");
+    var submit = (WpfButton)bubble.FindName("SubmitSelectionsButton");
+    var removed = new List<LookupInput>();
+    bubble.RemoveSelectionRequested += removed.Add;
+    bubble.SetSupplementMode([firstText, capture, duplicateText, unreadable], canSubmit: true);
+    bubble.ShowAt(TestAnchor());
+
+    Assert.Equal(Visibility.Collapsed, panel.Visibility);
+    Assert.Null(list.ItemsSource);
+    preview.RaiseEvent(new RoutedEventArgs(WpfButton.ClickEvent));
+    bubble.UpdateLayout();
+
+    Assert.Equal(Visibility.Visible, panel.Visibility);
+    Assert.InRange(panel.ActualHeight, 1, 150);
+    Assert.Equal(4, list.Items.Count);
+    Assert.Equal(firstText.Text, PreviewControl<WpfTextBlock>(list, 0, "SelectionPreviewText").Text);
+    var image = Assert.IsAssignableFrom<BitmapSource>(PreviewControl<WpfImage>(list, 1, "SelectionThumbnail").Source);
+    Assert.InRange(image.PixelWidth, 1, 240);
+    Assert.Equal(image.PixelWidth * 2 / 5, image.PixelHeight);
+    Assert.Equal(Visibility.Collapsed, PreviewControl<WpfImage>(list, 3, "SelectionThumbnail").Visibility);
+    Assert.NotEmpty(PreviewControl<WpfTextBlock>(list, 3, "SelectionPreviewText").Text);
+
+    var removeDuplicate = PreviewControl<WpfButton>(list, 2, "RemoveLookupSelectionButton");
+    removeDuplicate.RaiseEvent(new RoutedEventArgs(WpfButton.ClickEvent));
+    Assert.Same(duplicateText, Assert.Single(removed));
+    bubble.SetSupplementMode([firstText, capture, unreadable], canSubmit: true);
+    bubble.UpdateLayout();
+    Assert.Equal(Visibility.Visible, panel.Visibility);
+    Assert.Equal(3, list.Items.Count);
+    Assert.Same(image, PreviewControl<WpfImage>(list, 1, "SelectionThumbnail").Source);
+
+    bubble.SetSupplementMode([], canSubmit: true);
+    Assert.Equal(Visibility.Visible, panel.Visibility);
+    Assert.Equal(Visibility.Visible, empty.Visibility);
+    Assert.False(submit.IsEnabled);
+    bubble.SetSupplementMode(null);
+    Assert.Equal(Visibility.Collapsed, panel.Visibility);
+    Assert.Null(list.ItemsSource);
+  }, () => new IntPtr(1));
+
+  [Fact]
+  public Task FailedLookupCanBeRetriedWithoutHoverOnlyWhenIdle() => WithBubbleAsync(bubble =>
+  {
+    var retry = (WpfButton)bubble.FindName("RetryLookupButton");
+    var actions = (FrameworkElement)bubble.FindName("Actions");
+    var clicks = 0;
+    bubble.RetryRequested += (_, _) => clicks++;
+    Assert.Equal(Visibility.Collapsed, retry.Visibility);
+
+    bubble.SetRetryAvailable(true);
+    Assert.Equal(Visibility.Visible, actions.Visibility);
+    Assert.Equal(Visibility.Visible, retry.Visibility);
+    Assert.True(retry.IsEnabled);
+
+    bubble.SetQueryRunning(true);
+    retry.RaiseEvent(new RoutedEventArgs(WpfButton.ClickEvent));
+    Assert.False(retry.IsEnabled);
+    bubble.SetQueryRunning(false);
+    bubble.SetSelecting(true);
+    retry.RaiseEvent(new RoutedEventArgs(WpfButton.ClickEvent));
+    Assert.False(retry.IsEnabled);
+    bubble.SetSelecting(false);
+    bubble.SetVoiceActivity("Lookup_VoiceRecording", recording: true);
+    retry.RaiseEvent(new RoutedEventArgs(WpfButton.ClickEvent));
+    Assert.False(retry.IsEnabled);
+    bubble.SetVoiceActivity(null);
+    bubble.SetSupplementMode([new LookupInput("An input")]);
+    Assert.Equal(Visibility.Collapsed, retry.Visibility);
+    retry.RaiseEvent(new RoutedEventArgs(WpfButton.ClickEvent));
+    Assert.Equal(0, clicks);
+
+    bubble.SetSupplementMode(null);
+    retry.RaiseEvent(new RoutedEventArgs(WpfButton.ClickEvent));
+    Assert.Equal(1, clicks);
+    bubble.SetRetryAvailable(false);
+    Assert.Equal(Visibility.Collapsed, retry.Visibility);
+  });
 
   [Fact]
   public void ClampToWorkingAreaKeepsInBoundsPositionAndClampsOverflow()
@@ -307,6 +399,24 @@ public sealed class LookupWindowTests
     var hwnd = new WindowInteropHelper(bubble).Handle;
     Assert.True(NativeMethods.GetWindowRect(hwnd, out var rect));
     return Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
+  }
+
+  private static byte[] CreateScreenshot()
+  {
+    const int width = 720;
+    const int height = 288;
+    var image = BitmapSource.Create(width, height, 96, 96, PixelFormats.Gray8, null, new byte[width * height], width);
+    var encoder = new PngBitmapEncoder();
+    encoder.Frames.Add(BitmapFrame.Create(image));
+    using var stream = new MemoryStream();
+    encoder.Save(stream);
+    return stream.ToArray();
+  }
+
+  private static T PreviewControl<T>(WpfItemsControl list, int index, string name) where T : FrameworkElement
+  {
+    var container = Assert.IsType<System.Windows.Controls.ContentPresenter>(list.ItemContainerGenerator.ContainerFromIndex(index));
+    return Assert.IsType<T>(container.ContentTemplate.FindName(name, container));
   }
 
   private static void ToggleDetails(LookupBubbleWindow bubble) =>

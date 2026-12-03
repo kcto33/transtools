@@ -78,8 +78,54 @@
           </ItemsControl>
         </StackPanel>
       </ScrollViewer>
-      <TextBlock x:Name="SupplementStatus" Margin="0,5,0,0" TextWrapping="Wrap" Opacity="0.7"
-                 FontSize="11" Visibility="Collapsed" />
+      <Button x:Name="PreviewSelectionsButton" Style="{StaticResource LookupButton}" HorizontalAlignment="Left"
+              Margin="0,5,0,0" Background="#10808080" Visibility="Collapsed" Click="ToggleSelectionPreview_Click">
+        <DockPanel>
+          <TextBlock x:Name="SelectionPreviewChevron" DockPanel.Dock="Right" Text="&#xE70D;"
+                     FontFamily="Segoe MDL2 Assets" FontSize="10" Opacity="0.7"
+                     VerticalAlignment="Center" Margin="8,0,0,0" />
+          <TextBlock x:Name="SupplementStatus" TextWrapping="Wrap" FontSize="11" />
+        </DockPanel>
+      </Button>
+      <ScrollViewer x:Name="SelectionPreviewPanel" VerticalScrollBarVisibility="Auto" MaxHeight="150"
+                    Visibility="Collapsed" Margin="0,5,0,0">
+        <StackPanel>
+          <TextBlock x:Name="EmptySelectionPreview" Text="{DynamicResource Lookup_NoSelectedContent}"
+                     TextWrapping="Wrap" FontSize="11" Opacity="0.7" Visibility="Collapsed" />
+          <ItemsControl x:Name="SelectionPreviewList">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border Background="#0C808080" CornerRadius="4" Margin="0,0,2,3" Padding="5">
+                  <DockPanel>
+                    <Button x:Name="RemoveLookupSelectionButton" Style="{StaticResource LookupButton}"
+                            DockPanel.Dock="Right" VerticalAlignment="Top" Margin="4,0,0,0"
+                            AutomationProperties.AutomationId="RemoveLookupSelectionButton"
+                            AutomationProperties.Name="{DynamicResource Lookup_RemoveSelection}"
+                            ToolTip="{DynamicResource Lookup_RemoveSelection}"
+                            Tag="{Binding Input}" Click="RemoveSelection_Click">
+                      <TextBlock Text="&#xE711;" FontFamily="Segoe MDL2 Assets" FontSize="11" />
+                    </Button>
+                    <StackPanel>
+                      <Image x:Name="SelectionThumbnail" Source="{Binding Thumbnail}" MaxWidth="200" MaxHeight="115"
+                             Stretch="Uniform" HorizontalAlignment="Left"
+                             AutomationProperties.Name="{DynamicResource Lookup_SelectedScreenshot}" />
+                      <TextBlock x:Name="SelectionPreviewText" Text="{Binding Text}" TextWrapping="Wrap" FontSize="12" />
+                    </StackPanel>
+                  </DockPanel>
+                </Border>
+                <DataTemplate.Triggers>
+                  <DataTrigger Binding="{Binding Thumbnail}" Value="{x:Null}">
+                    <Setter TargetName="SelectionThumbnail" Property="Visibility" Value="Collapsed" />
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding Text}" Value="{x:Null}">
+                    <Setter TargetName="SelectionPreviewText" Property="Visibility" Value="Collapsed" />
+                  </DataTrigger>
+                </DataTemplate.Triggers>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </ScrollViewer>
       <DockPanel x:Name="Actions" Margin="0,5,0,0" Visibility="Collapsed">
         <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
           <Button x:Name="VoiceButton" Style="{StaticResource LookupButton}"
@@ -95,6 +141,8 @@
           </Button>
         </StackPanel>
         <WrapPanel>
+          <Button x:Name="RetryLookupButton" Style="{StaticResource LookupButton}" Click="RetryLookup_Click"
+                  Content="{DynamicResource Lookup_Retry}" FontWeight="SemiBold" Visibility="Collapsed" />
           <Button x:Name="AddSelectionButton" Style="{StaticResource LookupButton}"
                   Click="AddSelection_Click" Content="{DynamicResource Lookup_AddSelection}" />
           <Button x:Name="SubmitSelectionsButton" Style="{StaticResource LookupButton}"

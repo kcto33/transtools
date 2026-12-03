@@ -1,8 +1,10 @@
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Interop;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using ScreenTranslator.Interop;
 using ScreenTranslator.Models;
@@ -43,6 +45,8 @@ public sealed partial class LookupBubbleWindow : Window
   private bool _selecting;
   private bool _supplementing;
   private bool _canSubmitSelections;
+  private bool _selectionPreviewExpanded;
+  private bool _retryAvailable;
   private bool _recording;
   private int _voiceMouseKey;
   private string _voiceTranscript = string.Empty;
@@ -50,10 +54,14 @@ public sealed partial class LookupBubbleWindow : Window
   private WpfButton? _voiceHoldButton;
   private TaskCompletionSource<bool>? _voiceHold;
   private LookupAnswer _answer = new("…");
+  private IReadOnlyList<LookupInput> _supplementSelections = [];
+  private Dictionary<LookupInput, SelectionPreviewRow> _selectionPreviewRows = new(ReferenceEqualityComparer.Instance);
 
   internal event EventHandler? AddSelectionRequested;
   internal event EventHandler? SubmitSelectionsRequested;
   internal event EventHandler? CancelSelectionsRequested;
+  internal event Action<LookupInput>? RemoveSelectionRequested;
+  internal event EventHandler? RetryRequested;
   internal event Action<Task<bool>>? VoiceHoldStarted;
   internal event Action<Task<bool>>? VoiceRetryHoldStarted;
 
@@ -154,16 +162,21 @@ public sealed partial class LookupBubbleWindow : Window
     Refresh();
   }
 
-  internal void SetSupplementMode(int? selectionCount, bool canSubmit = false, string? lookupHotkey = null)
+  internal void SetSupplementMode(IReadOnlyList<LookupInput>? selections, bool canSubmit = false, string? lookupHotkey = null)
   {
     var wasSupplementing = _supplementing;
-    _supplementing = selectionCount.HasValue;
-    _canSubmitSelections = canSubmit;
-    SupplementStatus.Text = selectionCount is { } count
+    _supplementing = selections is not null;
+    _supplementSelections = selections ?? [];
+    _canSubmitSelections = canSubmit && selections is { Count: > 0 };
+    SupplementStatus.Text = selections is { Count: var count }
       ? string.IsNullOrWhiteSpace(lookupHotkey)
         ? string.Format(LocalizationService.S("Lookup_SupplementCount", "Selected {0}"), count)
         : string.Format(LocalizationService.S("Lookup_SupplementShortcut", "Selected {0} · Add with {1}"), count, lookupHotkey)
       : string.Empty;
+    if (!_supplementing)
+      ClearSelectionPreview();
+    else if (_selectionPreviewExpanded)
+      UpdateSelectionPreview();
 
     if (wasSupplementing != _supplementing)
     {
@@ -180,6 +193,12 @@ public sealed partial class LookupBubbleWindow : Window
       }
     }
 
+    Refresh();
+  }
+
+  internal void SetRetryAvailable(bool available)
+  {
+    _retryAvailable = available;
     Refresh();
   }
 
@@ -211,6 +230,8 @@ public sealed partial class LookupBubbleWindow : Window
   {
     StopDismissalMonitoring();
     FinishVoiceHold(send: false);
+    _supplementSelections = [];
+    ClearSelectionPreview();
     _dismissTimer.Stop();
     _hoverLeaveTimer.Stop();
     base.OnClosed(e);
@@ -332,16 +353,30 @@ public sealed partial class LookupBubbleWindow : Window
     VoiceTranscriptPanel.Visibility = hasVoiceTranscript ? Visibility.Visible : Visibility.Collapsed;
 
     var supplementVisibility = _supplementing ? Visibility.Visible : Visibility.Collapsed;
+    PreviewSelectionsButton.Visibility = supplementVisibility;
     SupplementStatus.Visibility = supplementVisibility;
+    PreviewSelectionsButton.IsEnabled = !_selecting;
+    PreviewSelectionsButton.ToolTip = _selectionPreviewExpanded
+      ? LocalizationService.S("Lookup_HideSelectedContent", "Hide selected content")
+      : LocalizationService.S("Lookup_ShowSelectedContent", "Show selected content");
+    SelectionPreviewChevron.Text = _selectionPreviewExpanded ? "\uE70E" : "\uE70D";
+    SelectionPreviewPanel.Visibility = _selectionPreviewExpanded ? Visibility.Visible : Visibility.Collapsed;
+    SelectionPreviewPanel.IsEnabled = !_selecting;
+    EmptySelectionPreview.Visibility = _supplementSelections.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     SubmitSelectionsButton.Visibility = supplementVisibility;
     CancelSelectionsButton.Visibility = supplementVisibility;
     SubmitSelectionsButton.IsEnabled = _canSubmitSelections && !_selecting;
     CancelSelectionsButton.IsEnabled = !_selecting;
-    Actions.Visibility = _supplementing || _hoverVisible || showingDetails || _voiceStatus is not null || _voiceHold is not null
-      ? Visibility.Visible : Visibility.Collapsed;
+    var showRetry = _retryAvailable && !_supplementing;
+    RetryLookupButton.Visibility = showRetry ? Visibility.Visible : Visibility.Collapsed;
+    RetryLookupButton.IsEnabled = showRetry && !_queryRunning && !_selecting && _voiceStatus is null && _voiceHold is null;
+    var showOtherActions = _supplementing || _hoverVisible || showingDetails || _voiceStatus is not null || _voiceHold is not null;
+    Actions.Visibility = showRetry || showOtherActions ? Visibility.Visible : Visibility.Collapsed;
+    var compactRetry = showRetry && !showOtherActions;
+    AddSelectionButton.Visibility = compactRetry ? Visibility.Collapsed : Visibility.Visible;
     AddSelectionButton.IsEnabled = !_selecting && _voiceStatus is null && _voiceHold is null;
     var voiceAvailable = !_supplementing && !_selecting && _voiceStatus is null && _voiceHold is null;
-    VoiceButton.Visibility = _supplementing ? Visibility.Collapsed : Visibility.Visible;
+    VoiceButton.Visibility = _supplementing || compactRetry ? Visibility.Collapsed : Visibility.Visible;
     VoiceButton.IsEnabled = voiceAvailable || ReferenceEquals(_voiceHoldButton, VoiceButton);
     VoiceRetryButton.IsEnabled = (showingDetails && hasVoiceTranscript && voiceAvailable) ||
       ReferenceEquals(_voiceHoldButton, VoiceRetryButton);
@@ -427,6 +462,83 @@ public sealed partial class LookupBubbleWindow : Window
 
     _expanded = !_expanded;
     Refresh();
+  }
+
+  private void ToggleSelectionPreview_Click(object sender, RoutedEventArgs e)
+  {
+    if (!_supplementing || _selecting)
+      return;
+
+    _selectionPreviewExpanded = !_selectionPreviewExpanded;
+    if (_selectionPreviewExpanded)
+      UpdateSelectionPreview();
+    Refresh();
+  }
+
+  private void UpdateSelectionPreview()
+  {
+    var previews = new Dictionary<LookupInput, SelectionPreviewRow>(ReferenceEqualityComparer.Instance);
+    var rows = new List<SelectionPreviewRow>(_supplementSelections.Count);
+    foreach (var input in _supplementSelections)
+    {
+      if (!_selectionPreviewRows.TryGetValue(input, out var row))
+      {
+        var thumbnail = input.Image is { Length: > 0 } image ? DecodeSelectionThumbnail(image) : null;
+        var text = !string.IsNullOrWhiteSpace(input.Text)
+          ? input.Text
+          : thumbnail is null ? LocalizationService.S("Lookup_SelectionPreviewUnavailable", "Preview unavailable") : null;
+        row = new SelectionPreviewRow(input, thumbnail, text);
+      }
+      previews[input] = row;
+      rows.Add(row);
+    }
+    _selectionPreviewRows = previews;
+    SelectionPreviewList.ItemsSource = rows;
+  }
+
+  private void ClearSelectionPreview()
+  {
+    _selectionPreviewExpanded = false;
+    _selectionPreviewRows.Clear();
+    SelectionPreviewList.ItemsSource = null;
+  }
+
+  private static BitmapSource? DecodeSelectionThumbnail(byte[] image)
+  {
+    const int maxEdge = 240;
+    try
+    {
+      using var metadataStream = new MemoryStream(image, writable: false);
+      var frame = BitmapDecoder.Create(metadataStream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0];
+      using var stream = new MemoryStream(image, writable: false);
+      var thumbnail = new BitmapImage();
+      thumbnail.BeginInit();
+      thumbnail.CacheOption = BitmapCacheOption.OnLoad;
+      thumbnail.StreamSource = stream;
+      if (frame.PixelWidth >= frame.PixelHeight)
+        thumbnail.DecodePixelWidth = Math.Min(frame.PixelWidth, maxEdge);
+      else
+        thumbnail.DecodePixelHeight = Math.Min(frame.PixelHeight, maxEdge);
+      thumbnail.EndInit();
+      thumbnail.Freeze();
+      return thumbnail;
+    }
+    catch (Exception ex) when (ex is IOException or FormatException or NotSupportedException or ArgumentException or COMException)
+    {
+      return null;
+    }
+  }
+
+  private void RemoveSelection_Click(object sender, RoutedEventArgs e)
+  {
+    if (_supplementing && _selectionPreviewExpanded && !_selecting && sender is WpfButton { Tag: LookupInput input })
+      RemoveSelectionRequested?.Invoke(input);
+  }
+
+  private void RetryLookup_Click(object sender, RoutedEventArgs e)
+  {
+    if (RetryLookupButton.IsEnabled)
+      RetryRequested?.Invoke(this, EventArgs.Empty);
   }
 
   private void AddSelection_Click(object sender, RoutedEventArgs e) => AddSelectionRequested?.Invoke(this, EventArgs.Empty);
@@ -531,4 +643,6 @@ public sealed partial class LookupBubbleWindow : Window
       return fallback;
     }
   }
+
+  private sealed record SelectionPreviewRow(LookupInput Input, BitmapSource? Thumbnail, string? Text);
 }

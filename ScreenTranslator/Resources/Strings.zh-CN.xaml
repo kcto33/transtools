@@ -27,6 +27,13 @@
   <sys:String x:Key="Lookup_CancelSelections">取消</sys:String>
   <sys:String x:Key="Lookup_SupplementCount">已选 {0} 处</sys:String>
   <sys:String x:Key="Lookup_SupplementShortcut">已选 {0} 处 · 按 {1} 继续补选</sys:String>
+  <sys:String x:Key="Lookup_ShowSelectedContent">查看已选内容</sys:String>
+  <sys:String x:Key="Lookup_HideSelectedContent">收起已选内容</sys:String>
+  <sys:String x:Key="Lookup_NoSelectedContent">还没有选区，可以继续补选。</sys:String>
+  <sys:String x:Key="Lookup_SelectionPreviewUnavailable">无法预览此选区</sys:String>
+  <sys:String x:Key="Lookup_SelectedScreenshot">已选截图</sys:String>
+  <sys:String x:Key="Lookup_RemoveSelection">移除这个选区</sys:String>
+  <sys:String x:Key="Lookup_Retry">重试查询</sys:String>
   <sys:String x:Key="Lookup_Expand">展开细节</sys:String>
   <sys:String x:Key="Lookup_Collapse">收起细节</sys:String>
   <sys:String x:Key="Lookup_Close">结束查询</sys:String>

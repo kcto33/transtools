@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -14,6 +15,7 @@ using ScreenTranslator.Services;
 using ScreenTranslator.Windows;
 using Xunit;
 using WpfButton = System.Windows.Controls.Button;
+using WpfItemsControl = System.Windows.Controls.ItemsControl;
 using WpfMouse = System.Windows.Input.Mouse;
 using WpfMouseButton = System.Windows.Input.MouseButton;
 using WpfMouseButtonEventArgs = System.Windows.Input.MouseButtonEventArgs;
@@ -76,6 +78,15 @@ public sealed class LookupControllerTests
     Click(fixture.Bubble, "AddSelectionButton");
     fixture.Text.Enqueue("Discard this location");
     await fixture.Controller.StartAsync();
+    Click(fixture.Bubble, "PreviewSelectionsButton");
+    var selections = SelectionList(fixture.Bubble);
+    Assert.Equal(2, selections.Items.Count);
+    RemoveSelection(fixture.Bubble, 0);
+    RemoveSelection(fixture.Bubble, 0);
+    Assert.Empty(selections.Items);
+    Assert.False(Button(fixture.Bubble, "SubmitSelectionsButton").IsEnabled);
+    Assert.Single(fixture.Lookups);
+
     Click(fixture.Bubble, "CancelSelectionsButton");
     Assert.True(fixture.Bubble.IsVisible);
     Assert.Equal("Answer 1", Label(fixture.Bubble, "Summary").Text);
@@ -92,6 +103,122 @@ public sealed class LookupControllerTests
     Assert.Contains(second.Text, part => part.Contains("Keep this location", StringComparison.Ordinal));
     Assert.DoesNotContain(second.Text, part => part.Contains("Discard this location", StringComparison.Ordinal));
     Assert.Empty(fixture.Errors);
+  });
+
+  [Fact]
+  public Task SubmitOmitsOnlyTheRemovedSelectionAndRetryKeepsTheSameSelections() => RunOnStaAsync(async () =>
+  {
+    using var fixture = new LookupFixture();
+    fixture.Regions.Enqueue([MakeScreenshot(45, 210), MakeScreenshot(90, 290)]);
+    await fixture.Controller.StartAsync(preferText: false);
+    var original = Assert.Single(fixture.Lookups);
+
+    Click(fixture.Bubble, "AddSelectionButton");
+    Click(fixture.Bubble, "PreviewSelectionsButton");
+    fixture.SwitchWindow(2);
+    fixture.Regions.Enqueue([MakeScreenshot(145, 370)]);
+    await fixture.Controller.StartAsync(preferText: false);
+    fixture.Bubble.UpdateLayout();
+    var selections = SelectionList(fixture.Bubble);
+    Assert.True(selections.IsVisible);
+    Assert.Equal(3, selections.Items.Count);
+
+    RemoveSelection(fixture.Bubble, 1);
+    Assert.Equal(2, selections.Items.Count);
+    Assert.Single(fixture.Lookups);
+
+    fixture.FailLookup(2);
+    fixture.FailLookup(3);
+    Click(fixture.Bubble, "SubmitSelectionsButton");
+    await fixture.WaitForRetryAsync();
+
+    Click(fixture.Bubble, "RetryLookupButton");
+    await fixture.WaitForRetryAsync();
+    Click(fixture.Bubble, "RetryLookupButton");
+    await fixture.WaitForAnswerAsync(4);
+
+    var requests = fixture.Lookups.ToArray();
+    Assert.Equal(4, requests.Length);
+    Assert.Equal(2, requests[1].Images.Length);
+    Assert.Equal(original.Images[0], requests[1].Images[0]);
+    Assert.DoesNotContain(original.Images[1], requests[1].Images);
+    Assert.All(requests.Skip(2), retry =>
+    {
+      Assert.Equal(requests[1].Images, retry.Images);
+      Assert.Equal(requests[1].Text, retry.Text);
+    });
+    Assert.Equal(2, fixture.RegionCaptures);
+    Assert.False(Button(fixture.Bubble, "RetryLookupButton").IsVisible);
+  });
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public Task RetryUsesRecognizedVoiceQuestionAndTheSameImagesWithoutRecordingAgain(bool requireSearch) => RunOnStaAsync(async () =>
+  {
+    using var fixture = new LookupFixture(combinedVoice: true) { RequireSearch = requireSearch };
+    fixture.Regions.Enqueue([MakeScreenshot(50, 210), MakeScreenshot(180, 380)]);
+    await fixture.Controller.StartAsync(preferText: false);
+    var original = Assert.Single(fixture.Lookups);
+    const string question = "What connects these two harbour towns?";
+    fixture.Transcripts.Enqueue(question);
+    fixture.FailLookup(requireSearch ? 3 : 2, afterTranscript: !requireSearch);
+
+    RaiseMouseButton(fixture.Bubble, "VoiceButton", UIElement.PreviewMouseLeftButtonDownEvent);
+    RaiseMouseButton(fixture.Bubble, "VoiceButton", UIElement.PreviewMouseLeftButtonUpEvent);
+    await fixture.WaitForRetryAsync();
+    Assert.Equal(question, Label(fixture.Bubble, "VoiceTranscriptText").Text);
+
+    Click(fixture.Bubble, "RetryLookupButton");
+    var retryNumber = requireSearch ? 4 : 3;
+    await fixture.WaitForAnswerAsync(retryNumber);
+
+    var requests = fixture.Lookups.ToArray();
+    Assert.Equal(retryNumber, requests.Length);
+    Assert.True(requests[1].HasAudio);
+    Assert.Equal(original.Images, requests[1].Images);
+    Assert.All(requests.Skip(2), request =>
+    {
+      Assert.False(request.HasAudio);
+      Assert.Equal(requireSearch, request.SearchEnabled);
+      Assert.Equal(original.Images, request.Images);
+      Assert.Contains($"User's spoken question:\n{question}", request.Text);
+      Assert.Contains(request.Text, part => part.Contains("Answer 1", StringComparison.Ordinal));
+    });
+    Assert.Equal(question, Label(fixture.Bubble, "VoiceTranscriptText").Text);
+    _ = Assert.Single(fixture.Holds);
+    Assert.Equal(1, fixture.TranscriptionCalls);
+    Assert.Equal(1, fixture.RegionCaptures);
+  });
+
+  [Fact]
+  public Task RetryReusesTheRecordingIfTheRequestFailedBeforeRecognition() => RunOnStaAsync(async () =>
+  {
+    using var fixture = new LookupFixture(combinedVoice: true);
+    fixture.Regions.Enqueue([MakeScreenshot(70, 210)]);
+    await fixture.Controller.StartAsync(preferText: false);
+    const string question = "Where is this harbour?";
+    fixture.Transcripts.Enqueue(question);
+    fixture.FailLookup(2);
+
+    RaiseMouseButton(fixture.Bubble, "VoiceButton", UIElement.PreviewMouseLeftButtonDownEvent);
+    RaiseMouseButton(fixture.Bubble, "VoiceButton", UIElement.PreviewMouseLeftButtonUpEvent);
+    await fixture.WaitForRetryAsync();
+    Assert.Equal(0, fixture.TranscriptionCalls);
+
+    Click(fixture.Bubble, "RetryLookupButton");
+    await fixture.WaitForAnswerAsync(3);
+
+    var requests = fixture.Lookups.ToArray();
+    Assert.Equal(3, requests.Length);
+    Assert.True(requests[1].HasAudio);
+    Assert.True(requests[2].HasAudio);
+    Assert.Equal(requests[1].Images, requests[2].Images);
+    Assert.Equal(requests[1].Text, requests[2].Text);
+    Assert.Equal(question, Label(fixture.Bubble, "VoiceTranscriptText").Text);
+    _ = Assert.Single(fixture.Holds);
+    Assert.Equal(1, fixture.TranscriptionCalls);
+    Assert.Equal(1, fixture.RegionCaptures);
   });
 
   [Theory]
@@ -175,6 +302,31 @@ public sealed class LookupControllerTests
   private static void Click(LookupBubbleWindow bubble, string name) =>
     Button(bubble, name).RaiseEvent(new RoutedEventArgs(WpfButton.ClickEvent));
 
+  private static WpfItemsControl SelectionList(LookupBubbleWindow bubble) =>
+    (WpfItemsControl)bubble.FindName("SelectionPreviewList");
+
+  private static void RemoveSelection(LookupBubbleWindow bubble, int index)
+  {
+    bubble.UpdateLayout();
+    var row = SelectionList(bubble).ItemContainerGenerator.ContainerFromIndex(index);
+    Assert.NotNull(row);
+    var remove = Assert.Single(VisualDescendants(row).OfType<WpfButton>(), button =>
+      AutomationProperties.GetAutomationId(button) == "RemoveLookupSelectionButton");
+    Assert.True(remove.IsVisible && remove.IsEnabled);
+    remove.RaiseEvent(new RoutedEventArgs(WpfButton.ClickEvent));
+  }
+
+  private static IEnumerable<DependencyObject> VisualDescendants(DependencyObject parent)
+  {
+    for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+    {
+      var child = VisualTreeHelper.GetChild(parent, i);
+      yield return child;
+      foreach (var descendant in VisualDescendants(child))
+        yield return descendant;
+    }
+  }
+
   private static void RaiseMouseButton(LookupBubbleWindow bubble, string name, RoutedEvent routedEvent) =>
     Button(bubble, name).RaiseEvent(new WpfMouseButtonEventArgs(WpfMouse.PrimaryDevice, 0, WpfMouseButton.Left)
       { RoutedEvent = routedEvent });
@@ -208,11 +360,12 @@ public sealed class LookupControllerTests
     return completion.Task.WaitAsync(TimeSpan.FromSeconds(10));
   }
 
-  private sealed record LookupRequest(string[] Text, string[] Images, bool HasAudio);
+  private sealed record LookupRequest(string[] Text, string[] Images, bool HasAudio, bool SearchEnabled);
 
   private sealed class LookupFixture : IDisposable
   {
     private readonly HttpClient _http;
+    private readonly ConcurrentDictionary<int, bool> _failedRequests = new();
     private IntPtr _foreground = new(1);
     private int _legacyTranscriptions;
     private int _combinedTranscriptions;
@@ -251,6 +404,10 @@ public sealed class LookupControllerTests
     internal int RegionCaptures { get; private set; }
     internal int LegacyTranscriptionCalls => Volatile.Read(ref _legacyTranscriptions);
     internal int TranscriptionCalls => LegacyTranscriptionCalls + Volatile.Read(ref _combinedTranscriptions);
+    internal bool RequireSearch { get; init; }
+
+    internal void FailLookup(int number, bool afterTranscript = false) =>
+      Assert.True(_failedRequests.TryAdd(number, afterTranscript));
 
     internal void SwitchWindow(int handle)
     {
@@ -260,10 +417,19 @@ public sealed class LookupControllerTests
       Bubble.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
     }
 
-    internal async Task WaitForAnswerAsync(int number)
+    internal Task WaitForAnswerAsync(int number) =>
+      WaitForAsync(() => Label(Bubble, "DetailsText").Text == $"Details {number}");
+
+    internal Task WaitForRetryAsync() => WaitForAsync(() =>
+    {
+      var retry = Button(Bubble, "RetryLookupButton");
+      return retry.IsVisible && retry.IsEnabled;
+    });
+
+    private async Task WaitForAsync(Func<bool> condition)
     {
       using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-      while (Label(Bubble, "DetailsText").Text != $"Details {number}")
+      while (!condition())
       {
         Assert.Empty(Errors);
         await Task.Delay(10, timeout.Token);
@@ -295,10 +461,13 @@ public sealed class LookupControllerTests
       var content = messages[1].GetProperty("content").EnumerateArray().ToArray();
       var audioPart = content.FirstOrDefault(part => part.GetProperty("type").GetString() == "input_audio");
       var hasAudio = audioPart.ValueKind != JsonValueKind.Undefined;
+      var number = Lookups.Count + 1;
+      var failed = _failedRequests.TryRemove(number, out var afterTranscript);
       string? combinedTranscript = null;
       if (hasAudio)
-      {
         Assert.Equal("data:audio/wav;base64,UklGRg==", audioPart.GetProperty("input_audio").GetProperty("data").GetString());
+      if (hasAudio && (!failed || afterTranscript))
+      {
         Assert.True(Transcripts.TryDequeue(out combinedTranscript));
         Interlocked.Increment(ref _combinedTranscriptions);
       }
@@ -306,16 +475,35 @@ public sealed class LookupControllerTests
         content.Where(part => part.GetProperty("type").GetString() == "text")
           .Select(part => part.GetProperty("text").GetString()!).ToArray(),
         content.Where(part => part.GetProperty("type").GetString() == "image_url")
-          .Select(part => part.GetProperty("image_url").GetProperty("url").GetString()!).ToArray(), hasAudio));
-      var number = Lookups.Count;
+          .Select(part => part.GetProperty("image_url").GetProperty("url").GetString()!).ToArray(), hasAudio,
+        body.RootElement.GetProperty("enable_search").GetBoolean()));
+      if (failed)
+      {
+        if (!afterTranscript)
+          return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+
+        Assert.NotNull(combinedTranscript);
+        return Response(StreamText($"[[ASR]] {combinedTranscript}\n") +
+          "data: {\"error\":{\"message\":\"Simulated interruption\"}}\n\n", "text/event-stream");
+      }
+
       var article = $"Answer {number}\nDetails {number}";
       if (combinedTranscript is not null)
+      {
+        if (RequireSearch)
+          article = "[[SEARCH]]";
         article = $"[[ASR]] {combinedTranscript}\n{article}";
+      }
+      return Response(StreamText(article) + "data: [DONE]\n", "text/event-stream");
+    }
+
+    private static string StreamText(string article)
+    {
       var data = JsonSerializer.Serialize(new
       {
         choices = new[] { new { delta = new { content = article } } },
       });
-      return Response($"data: {data}\n\ndata: [DONE]\n", "text/event-stream");
+      return $"data: {data}\n\n";
     }
 
     private static HttpResponseMessage Response(string content, string mediaType) =>

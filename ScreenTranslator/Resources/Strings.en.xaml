@@ -27,6 +27,13 @@
   <sys:String x:Key="Lookup_CancelSelections">Cancel</sys:String>
   <sys:String x:Key="Lookup_SupplementCount">Selected {0}</sys:String>
   <sys:String x:Key="Lookup_SupplementShortcut">Selected {0} · Add with {1}</sys:String>
+  <sys:String x:Key="Lookup_ShowSelectedContent">Show selected content</sys:String>
+  <sys:String x:Key="Lookup_HideSelectedContent">Hide selected content</sys:String>
+  <sys:String x:Key="Lookup_NoSelectedContent">No selections yet. Add another selection.</sys:String>
+  <sys:String x:Key="Lookup_SelectionPreviewUnavailable">Preview unavailable</sys:String>
+  <sys:String x:Key="Lookup_SelectedScreenshot">Selected screenshot</sys:String>
+  <sys:String x:Key="Lookup_RemoveSelection">Remove this selection</sys:String>
+  <sys:String x:Key="Lookup_Retry">Retry lookup</sys:String>
   <sys:String x:Key="Lookup_Expand">Expand details</sys:String>
   <sys:String x:Key="Lookup_Collapse">Collapse details</sys:String>
   <sys:String x:Key="Lookup_Close">End lookup</sys:String>
