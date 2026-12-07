@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace ScreenTranslator.Models;
 
 public sealed class AppSettings
@@ -11,6 +13,7 @@ public sealed class AppSettings
   public string FloatingNoteHotkey { get; set; } = "Ctrl+Alt+N";
   public int ClipboardHistoryMaxItems { get; set; } = 3;
   public bool AutoStart { get; set; } = false;
+  public bool CheckForUpdatesAutomatically { get; set; } = true;
   
   // UI Language (zh-CN, en)
   public string Language { get; set; } = "";
@@ -81,6 +84,8 @@ public sealed class FloatingNoteSettings
   public string DefaultColor { get; set; } = "#FFF7CF";
   public double DefaultWidth { get; set; } = 306;
   public double DefaultHeight { get; set; } = 430;
+  [JsonNumberHandling(JsonNumberHandling.AllowNamedFloatingPointLiterals)]
   public double LastLeft { get; set; } = double.NaN;
+  [JsonNumberHandling(JsonNumberHandling.AllowNamedFloatingPointLiterals)]
   public double LastTop { get; set; } = double.NaN;
 }

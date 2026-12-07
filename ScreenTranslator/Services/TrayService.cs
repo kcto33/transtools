@@ -13,6 +13,7 @@ public sealed class TrayService : IDisposable
   private NotifyIcon? _icon;
   private System.Drawing.Icon? _trayIcon;
   private bool _trayIconOwned;
+  private Action? _balloonClick;
 
   public event EventHandler? StartSelectionRequested;
   public event EventHandler? StartLookupRequested;
@@ -20,6 +21,7 @@ public sealed class TrayService : IDisposable
   public event EventHandler? ShowFloatingNoteRequested;
   public event EventHandler? StartScreenshotRequested;
   public event EventHandler? ShowSettingsRequested;
+  public event EventHandler? CheckForUpdatesRequested;
   public event EventHandler? ToggleAutoStartRequested;
   public event EventHandler? ToggleHotkeysRequested;
   public event EventHandler? ExitRequested;
@@ -41,6 +43,7 @@ public sealed class TrayService : IDisposable
     };
 
     _icon.DoubleClick += (_, _) => StartSelectionRequested?.Invoke(this, EventArgs.Empty);
+    _icon.BalloonTipClicked += (_, _) => _balloonClick?.Invoke();
     _icon.MouseUp += OnIconMouseUp;
   }
 
@@ -125,6 +128,10 @@ public sealed class TrayService : IDisposable
     settingsItem.Click += (_, _) => ShowSettingsRequested?.Invoke(this, EventArgs.Empty);
     menu.Items.Add(settingsItem);
 
+    var updatesItem = new Wpf.MenuItem { Header = LocalizationService.S("Update_Check") };
+    updatesItem.Click += (_, _) => CheckForUpdatesRequested?.Invoke(this, EventArgs.Empty);
+    menu.Items.Add(updatesItem);
+
     var autoStartItem = new Wpf.MenuItem 
     { 
       Header = LocalizationService.GetString("TrayMenu_StartWithWindows"), 
@@ -196,6 +203,7 @@ public sealed class TrayService : IDisposable
 
   public void ShowStatus(string message)
   {
+    _balloonClick = null;
     if (_icon is null || string.IsNullOrWhiteSpace(message))
       return;
 
@@ -212,6 +220,12 @@ public sealed class TrayService : IDisposable
   public void SetHotkeysEnabled(bool enabled)
   {
     HotkeysEnabled = enabled;
+  }
+
+  public void ShowUpdateAvailable(string version)
+  {
+    ShowStatus(string.Format(LocalizationService.S("Update_Notification"), version));
+    _balloonClick = () => CheckForUpdatesRequested?.Invoke(this, EventArgs.Empty);
   }
 
   public void Dispose()

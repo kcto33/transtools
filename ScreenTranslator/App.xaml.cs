@@ -24,6 +24,8 @@ public partial class App : System.Windows.Application
   private Services.FloatingNoteController? _floatingNotes;
   private LookupLatencyTracker? _lookupLatency;
   private LookupController? _lookup;
+  private AppUpdateService? _updates;
+  private Version? _notifiedUpdateVersion;
 
   static App()
   {
@@ -42,6 +44,8 @@ public partial class App : System.Windows.Application
 
     // Initialize localization
     Services.LocalizationService.Instance.Initialize(_settings.Settings.Language);
+    _updates = new AppUpdateService();
+    _updates.StatusChanged += OnUpdateStatusChanged;
 
     _clipboardHistory = new Services.ClipboardHistoryService(_settings.Settings.ClipboardHistoryMaxItems);
     _pasteHistory = new Services.PasteHistoryController(_settings, _clipboardHistory);
@@ -54,7 +58,7 @@ public partial class App : System.Windows.Application
       UpdateClipboardHistoryMaxItems, SuspendHotkeys, ResumeHotkeys,
       hotkey => ApplyHotkey(hotkey, LookupHotkeyId),
       hotkey => ApplyHotkey(hotkey, LookupVoiceHotkeyId),
-      _lookupLatency);
+      _lookupLatency, _updates);
 
     _tray = new Services.TrayService(_settings);
     _lookup = new LookupController(_settings, _clipboardHistory, _screenshotController, _tray.ShowStatus, _lookupLatency);
@@ -71,6 +75,18 @@ public partial class App : System.Windows.Application
     };
     _tray.ExitRequested += (_, _) => Shutdown();
     _tray.ShowSettingsRequested += (_, _) => _flow.ShowSettings();
+    _tray.CheckForUpdatesRequested += async (_, _) =>
+    {
+      _flow.ShowUpdates();
+      try
+      {
+        await _updates.CheckAsync(_startupWarmupCts.Token);
+      }
+      catch (OperationCanceledException)
+      {
+        // The application is exiting.
+      }
+    };
     _tray.ToggleAutoStartRequested += (_, _) => _tray.ToggleAutoStart();
     _tray.ToggleHotkeysRequested += (_, _) => ToggleHotkeysSuppression();
     _tray.SetHotkeysEnabled(true);
@@ -97,11 +113,17 @@ public partial class App : System.Windows.Application
     };
     TryRegisterStartupHotkeys();
     _ = Services.StartupWarmupService.RunAsync(Dispatcher, _settings.Settings, _startupWarmupCts.Token);
+    _ = _updates.RunAutomaticChecksAsync(() => _settings.Settings.CheckForUpdatesAutomatically, _startupWarmupCts.Token);
   }
 
   protected override void OnExit(ExitEventArgs e)
   {
     _startupWarmupCts.Cancel();
+    if (_updates is not null)
+    {
+      _updates.StatusChanged -= OnUpdateStatusChanged;
+      _updates.Dispose();
+    }
     _startupWarmupCts.Dispose();
     _lookup?.Dispose();
     _hotkeys?.Dispose();
@@ -111,6 +133,23 @@ public partial class App : System.Windows.Application
     _screenshotController?.CloseAllPinWindows();
     _floatingNotes?.Dispose();
     base.OnExit(e);
+  }
+
+  private void OnUpdateStatusChanged(object? sender, EventArgs e)
+  {
+    if (Dispatcher.HasShutdownStarted)
+      return;
+
+    _ = Dispatcher.InvokeAsync(() =>
+    {
+      var status = _updates?.Status;
+      if (status is { Phase: AppUpdatePhase.Available, ErrorKey: null, Release: { } release } &&
+          _notifiedUpdateVersion != release.Version)
+      {
+        _notifiedUpdateVersion = release.Version;
+        _tray?.ShowUpdateAvailable(release.Version.ToString());
+      }
+    });
   }
 
   private void TryRegisterStartupHotkeys()

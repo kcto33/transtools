@@ -99,7 +99,7 @@
       <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
 
-    <TabControl Grid.Row="0" BorderThickness="0" Background="Transparent" Padding="0">
+    <TabControl x:Name="SettingsTabs" Grid.Row="0" BorderThickness="0" Background="Transparent" Padding="0">
       <TabItem Header="{DynamicResource Settings_Tab_General}">
         <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="16">
           <StackPanel>
@@ -107,6 +107,32 @@
               <StackPanel>
                 <TextBlock Style="{StaticResource SectionHeader}" Text="{DynamicResource Settings_Section_Startup}" />
                 <CheckBox x:Name="AutoStartCheck" Content="{DynamicResource Settings_AutoStart}" FontSize="13" />
+              </StackPanel>
+            </Border>
+
+            <Border x:Name="UpdateCard" Style="{StaticResource CardBorder}">
+              <StackPanel>
+                <TextBlock Style="{StaticResource SectionHeader}" Text="{DynamicResource Update_Title}" />
+                <CheckBox x:Name="AutoUpdateCheck" Content="{DynamicResource Update_Automatic}"
+                          FontSize="13" Click="OnAutomaticUpdatesClick" Margin="0,0,0,10" />
+                <TextBlock x:Name="UpdateStatusText" TextWrapping="Wrap" FontSize="13" Margin="0,0,0,8" />
+                <ProgressBar x:Name="UpdateProgressBar" Minimum="0" Maximum="100" Height="6"
+                             Visibility="Collapsed" Margin="0,0,0,10" />
+                <TextBlock Text="{DynamicResource Update_ConfigHint}" TextWrapping="Wrap" FontSize="12"
+                           Foreground="{StaticResource SecondaryTextBrush}" Margin="0,0,0,12" />
+                <WrapPanel>
+                  <Button x:Name="CheckUpdatesButton" Content="{DynamicResource Update_Check}"
+                          Style="{StaticResource SecondaryButton}" Margin="0,0,8,8" Click="OnCheckUpdatesClick" />
+                  <Button x:Name="UpdateActionButton" Content="{DynamicResource Update_DownloadInstall}"
+                          Style="{StaticResource PrimaryButton}" Padding="14,6" Margin="0,0,8,8" Click="OnUpdateActionClick" />
+                  <Button x:Name="CancelUpdateButton" Content="{DynamicResource Update_Cancel}"
+                          Style="{StaticResource SecondaryButton}" Margin="0,0,0,8" Visibility="Collapsed" Click="OnCancelUpdateClick" />
+                </WrapPanel>
+                <Expander x:Name="UpdateNotesExpander" Header="{DynamicResource Update_ReleaseNotes}" Visibility="Collapsed">
+                  <ScrollViewer MaxHeight="150" VerticalScrollBarVisibility="Auto" Margin="0,8,0,0">
+                    <TextBlock x:Name="UpdateNotesText" TextWrapping="Wrap" FontSize="12" />
+                  </ScrollViewer>
+                </Expander>
               </StackPanel>
             </Border>
 

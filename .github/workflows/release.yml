@@ -2,6 +2,8 @@ name: Release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
 
@@ -22,16 +24,29 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      - name: Read release version from tag
+      - name: Read package version
         id: release_version
         shell: pwsh
         run: |
-          if ($env:GITHUB_REF_NAME -notmatch '^v(?<version>\d+\.\d+\.\d+)$')
+          if ($env:GITHUB_REF_TYPE -eq 'tag')
           {
-            throw "Release tags must use the v<major>.<minor>.<patch> format, for example v1.0.3."
+            if ($env:GITHUB_REF_NAME -notmatch '^v(?<version>\d+\.\d+\.\d+)$')
+            {
+              throw "Release tags must use the v<major>.<minor>.<patch> format, for example v1.0.3."
+            }
+            $appVersion = $Matches.version
+          }
+          else
+          {
+            $project = [xml](Get-Content -LiteralPath .\ScreenTranslator\ScreenTranslator.csproj -Raw)
+            $appVersion = [string]$project.Project.PropertyGroup.Version
           }
 
-          "app_version=$($Matches.version)" >> $env:GITHUB_OUTPUT
+          "app_version=$appVersion" >> $env:GITHUB_OUTPUT
+
+      - name: Run tests
+        shell: pwsh
+        run: dotnet test .\ScreenTranslator.Tests\ScreenTranslator.Tests.csproj -c Release --logger "console;verbosity=minimal"
 
       - name: Build package
         shell: pwsh
@@ -66,11 +81,28 @@ jobs:
           "installer_path=$($installer.FullName)" >> $env:GITHUB_OUTPUT
           "installer_name=$($installer.Name)" >> $env:GITHUB_OUTPUT
 
+      - name: Validate installer upgrade and restart
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .\scripts\Test-InstallerUpgrade.ps1 -InstallerPath "${{ steps.installer.outputs.installer_path }}" -ExpectedExecutable .\artifacts\packages\transtools-win-x64-onefile-latest\transtools.exe -Version "${{ steps.release_version.outputs.app_version }}"
+
+      - name: Upload installer validation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-validation-${{ github.run_id }}
+          path: |
+            artifacts/installer-validation/**/validation.json
+            artifacts/installer-validation/**/*.log
+          if-no-files-found: ignore
+
       - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create $env:GITHUB_REF_NAME "${{ steps.installer.outputs.installer_path }}" `
             --title "transtools $env:GITHUB_REF_NAME" `
-            --notes "Automated release for $env:GITHUB_REF_NAME."
+            --generate-notes

@@ -143,6 +143,16 @@ Bubble Style tab:
 - Use Reset to restore defaults.
 - See [the skin format guide](bubble-skins.md) for handmade skins and parameter ranges.
 
+## Application updates
+
+- Open Settings > General > Application updates, or Check for updates in the tray menu, to view the newest release and its notes.
+- Automatic checks run 10 seconds after startup and every 6 hours. The checkbox takes effect immediately. Checking does not download or close the app.
+- Download, install and restart shows download progress. Cancel download, or close Settings during downloading, to cancel; failures can be retried.
+- Downloads must pass SHA-256 and size verification. Settings are saved before installation; save, verification, or installer-start failures leave the app running.
+- Once ready, the installer waits for the old process to exit, reuses the installation directory and user/admin mode, and starts the updated app. Settings, protected credentials, notes, skins, and a custom `--settings-file` profile are retained.
+- Restart and install update retries an already downloaded update. Closing Settings after the installer has started does not interrupt the handoff.
+- Versions without an updater require one manual installation of an updater-enabled release before future in-app updates work.
+
 ## Troubleshooting
 - Hotkey does not work: choose a different key combo if a conflict dialog appears.
 - Translation fails: the bubble will show a "(failed)" message; check provider settings and network access.

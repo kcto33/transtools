@@ -144,6 +144,7 @@ public partial class SettingsWindow : Window
 
     LoadFromSettings();
     InitializeSkinControls();
+    InitializeUpdateControls();
   }
 
   internal static string NormalizeDisplayVersion(string? rawVersion)
@@ -923,7 +924,7 @@ public partial class SettingsWindow : Window
   private static void ShowSettingsWarning(string message) =>
     System.Windows.MessageBox.Show(message, "transtools", MessageBoxButton.OK, MessageBoxImage.Warning);
 
-  private void Save()
+  private bool Save(bool forUpdate = false)
   {
     var bubbleAppearance = ReadBubbleAppearance(false);
     var pasteHistoryAppearance = ReadBubbleAppearance(true);
@@ -935,7 +936,7 @@ public partial class SettingsWindow : Window
     catch (Exception ex)
     {
       System.Windows.MessageBox.Show(ex.Message, "transtools", MessageBoxButton.OK, MessageBoxImage.Warning);
-      return;
+      return false;
     }
 
     // Validate hotkey
@@ -971,7 +972,7 @@ public partial class SettingsWindow : Window
           HotkeyService.AreEquivalent(item.Value, other.Value))).Any(conflict => conflict))
     {
       ShowSettingsWarning(LocalizationService.S("Msg_HotkeyConflictAllDifferent"));
-      return;
+      return false;
     }
 
     var lookupEndpoint = LookupEndpointText.Text.Trim();
@@ -987,12 +988,12 @@ public partial class SettingsWindow : Window
     catch (LookupException ex)
     {
       ShowSettingsWarning(LocalizationService.S(ex.MessageKey));
-      return;
+      return false;
     }
     catch (CryptographicException)
     {
       ShowSettingsWarning(LocalizationService.S("Lookup_KeySaveFailed"));
-      return;
+      return false;
     }
 
     foreach (var (value, previous, apply, errorKey) in hotkeys)
@@ -1006,7 +1007,7 @@ public partial class SettingsWindow : Window
         _suspendHotkeys?.Invoke();
         _resumeHotkeys?.Invoke();
         ShowSettingsWarning(string.Format(LocalizationService.S(errorKey), error));
-        return;
+        return false;
       }
     }
 
@@ -1139,11 +1140,12 @@ public partial class SettingsWindow : Window
     _settings.Settings.PasteHistoryBubble = pasteHistoryAppearance;
     _settings.Settings.CustomBubbleSkins = _customBubbleSkins.Select(BubbleSkinService.CloneSkin).ToList();
 
-    _settings.Save();
+    if (!forUpdate)
+      _settings.Save();
     LoadLookupFields();
 
     // Apply language change if needed - restart app
-    if (oldLanguage != _settings.Settings.Language)
+    if (!forUpdate && oldLanguage != _settings.Settings.Language)
     {
       var result = System.Windows.MessageBox.Show(
         LocalizationService.GetString("Msg_RestartRequired"),
@@ -1154,7 +1156,7 @@ public partial class SettingsWindow : Window
       if (result == MessageBoxResult.Yes)
       {
         RestartApplication();
-        return;
+        return true;
       }
     }
 
@@ -1164,11 +1166,13 @@ public partial class SettingsWindow : Window
     _existingYoudaoSecretProtected = ps.AppSecretProtected;
     YoudaoSecretHint.Visibility = string.IsNullOrWhiteSpace(ps.AppSecretProtected) ? Visibility.Collapsed : Visibility.Visible;
 
-    System.Windows.MessageBox.Show(
-      Services.LocalizationService.GetString("Msg_SettingsSaved"),
-      "transtools",
-      MessageBoxButton.OK,
-      MessageBoxImage.Information);
+    if (!forUpdate)
+      System.Windows.MessageBox.Show(
+        Services.LocalizationService.GetString("Msg_SettingsSaved"),
+        "transtools",
+        MessageBoxButton.OK,
+        MessageBoxImage.Information);
+    return true;
   }
 
   private static void RestartApplication()

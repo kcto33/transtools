@@ -9,6 +9,7 @@ WPF tray app for Windows 11 22H2+ (build 22621+) that lets you drag-select a reg
 - Long screenshot capture with a fixed selection frame, live preview, and copy/save/pin actions.
 - Non-activating translation bubble with configurable colors, font, spacing, and max width.
 - Built-in and custom bubble skins with embedded background images, opacity control, and portable JSON import/export; translation and paste history bubbles can use different skins.
+- Automatic update checks and one-click download, verified installation, and restart through GitHub Releases, preserving settings, protected credentials, notes, and custom skins.
 
 ## Project layout
 
@@ -57,6 +58,8 @@ Default output:
 
 GitHub Release publishing is tag-driven. Push a version tag and GitHub Actions will use that tag as the app version, build the app, create a setup installer, and upload the installer to the matching release:
 
+Pushes to `main` also run tests, compile the installer, and validate upgrading an isolated installation from `v1.0.10`, preserving its settings and restarting with its custom profile. Only version tags publish a release. The installer validation script runs exclusively on disposable GitHub-hosted runners, and its report and installer logs are uploaded as Action artifacts.
+
 ```powershell
 git tag v1.0.3
 git push origin v1.0.3
@@ -71,6 +74,10 @@ git push origin v1.0.3
 - Screenshot edit toolbar order: `Save`, `Copy`, `Long Screenshot`, `Redraw`, `Pin`, `Brush`, `Rectangle`, `Mosaic`, `Undo`, `Cancel`
 
 ## Recent Fixes
+
+- Added application updates in Settings > General and the tray menu. Checks run 10 seconds after startup and every 6 hours, and can be disabled. Download and installation start when the user clicks the update button.
+- Update installers retain the existing install directory and user/admin mode, wait for the old process to exit, and restart with the same settings profile. Users of versions without an updater need to manually install an updater-enabled release once.
+- Fixed saving settings before a floating note has a saved position; unset coordinates now round-trip without silently blocking the save.
 
 - Moved selected-text clipboard access to a background STA thread and bounded the capture probe, keeping the UI responsive when another app delays clipboard access.
 - Prevented repeated translation hotkeys from starting overlapping selected-text probes and guarded clipboard restoration against newer clipboard content.

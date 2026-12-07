@@ -353,4 +353,25 @@ Paste history preview</sys:String>
   <sys:String x:Key="Lookup_Latency_NoSamples">No samples</sys:String>
   <sys:String x:Key="Lookup_Latency_RowFormat">{0}: {1} runs | avg {2:F0} ms | last {3} ms | &lt;=2s {4:F1}%</sys:String>
 
+  <sys:String x:Key="Update_Title">Application updates</sys:String>
+  <sys:String x:Key="Update_Automatic">Check automatically at startup and every 6 hours</sys:String>
+  <sys:String x:Key="Update_ConfigHint">Updates keep your settings, API keys and notes. The app will save your settings and restart after installation.</sys:String>
+  <sys:String x:Key="Update_Check">Check for updates</sys:String>
+  <sys:String x:Key="Update_DownloadInstall">Download, install and restart</sys:String>
+  <sys:String x:Key="Update_RestartInstall">Restart and install update</sys:String>
+  <sys:String x:Key="Update_Cancel">Cancel download</sys:String>
+  <sys:String x:Key="Update_ReleaseNotes">Release notes</sys:String>
+  <sys:String x:Key="Update_Idle">Check for a new version.</sys:String>
+  <sys:String x:Key="Update_Checking">Checking for updates…</sys:String>
+  <sys:String x:Key="Update_UpToDate">You are using the latest version.</sys:String>
+  <sys:String x:Key="Update_Available">Version {0} is available.</sys:String>
+  <sys:String x:Key="Update_Downloading">Downloading version {0}… {1:F0}%</sys:String>
+  <sys:String x:Key="Update_Ready">Version {0} is downloaded and verified.</sys:String>
+  <sys:String x:Key="Update_Installing">Preparing the installer. The app will restart when ready…</sys:String>
+  <sys:String x:Key="Update_CheckFailed">Unable to check for updates. Check your connection and try again.</sys:String>
+  <sys:String x:Key="Update_DownloadFailed">Download failed. Your current version is unchanged. Try again.</sys:String>
+  <sys:String x:Key="Update_VerificationFailed">The download failed verification and will not be installed. Please download again.</sys:String>
+  <sys:String x:Key="Update_InstallFailed">The installer did not become ready. The app is still running; you can try again.</sys:String>
+  <sys:String x:Key="Update_SettingsSaveFailed">Unable to save settings. Installation has been stopped to keep your configuration intact.</sys:String>
+  <sys:String x:Key="Update_Notification">Version {0} is available. Click to view and install the update.</sys:String>
 </ResourceDictionary>

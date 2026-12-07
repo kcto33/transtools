@@ -353,4 +353,25 @@ Paste history preview</sys:String>
   <sys:String x:Key="Lookup_Latency_NoSamples">暂无样本</sys:String>
   <sys:String x:Key="Lookup_Latency_RowFormat">{0}：{1} 次 | 均值 {2:F0} ms | 最近 {3} ms | ≤2s 达标 {4:F1}%</sys:String>
 
+  <sys:String x:Key="Update_Title">应用更新</sys:String>
+  <sys:String x:Key="Update_Automatic">启动后及每 6 小时自动检查更新</sys:String>
+  <sys:String x:Key="Update_ConfigHint">更新会保留设置、API 密钥和便签。安装前自动保存设置，安装成功后重启应用。</sys:String>
+  <sys:String x:Key="Update_Check">检查更新</sys:String>
+  <sys:String x:Key="Update_DownloadInstall">下载安装并重启</sys:String>
+  <sys:String x:Key="Update_RestartInstall">重启并安装更新</sys:String>
+  <sys:String x:Key="Update_Cancel">取消下载</sys:String>
+  <sys:String x:Key="Update_ReleaseNotes">发布说明</sys:String>
+  <sys:String x:Key="Update_Idle">可检查是否有新版本。</sys:String>
+  <sys:String x:Key="Update_Checking">正在检查更新…</sys:String>
+  <sys:String x:Key="Update_UpToDate">当前已是最新版本。</sys:String>
+  <sys:String x:Key="Update_Available">发现新版本 {0}。</sys:String>
+  <sys:String x:Key="Update_Downloading">正在下载 {0}… {1:F0}%</sys:String>
+  <sys:String x:Key="Update_Ready">版本 {0} 已下载并通过校验。</sys:String>
+  <sys:String x:Key="Update_Installing">正在准备安装器，就绪后将自动重启应用…</sys:String>
+  <sys:String x:Key="Update_CheckFailed">检查更新失败，请确认网络连接后重试。</sys:String>
+  <sys:String x:Key="Update_DownloadFailed">下载失败，当前版本未受影响，请重试。</sys:String>
+  <sys:String x:Key="Update_VerificationFailed">安装包校验失败，已阻止安装，请重新下载。</sys:String>
+  <sys:String x:Key="Update_InstallFailed">安装器未准备就绪，应用仍在运行，可重新尝试。</sys:String>
+  <sys:String x:Key="Update_SettingsSaveFailed">设置保存失败，已停止安装以保留原有配置。</sys:String>
+  <sys:String x:Key="Update_Notification">发现新版本 {0}，点击查看并安装更新。</sys:String>
 </ResourceDictionary>

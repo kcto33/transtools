@@ -82,6 +82,22 @@ public sealed class SettingsService
     }
   }
 
+  public async Task SaveForUpdateAsync(CancellationToken ct = default)
+  {
+    ct.ThrowIfCancellationRequested();
+    var directory = Path.GetDirectoryName(SettingsPath)!;
+    Directory.CreateDirectory(directory);
+    var temporary = Path.Combine(directory, $"settings-update-{Guid.NewGuid():N}.tmp");
+    await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, true))
+    {
+      await JsonSerializer.SerializeAsync(output, Settings, JsonOptions, ct);
+      await output.FlushAsync(ct);
+    }
+    ct.ThrowIfCancellationRequested();
+    // The previous settings stay intact until the entire replacement has been written successfully.
+    File.Move(temporary, SettingsPath, overwrite: true);
+  }
+
   public async Task SaveAsync(CancellationToken ct = default)
   {
     try

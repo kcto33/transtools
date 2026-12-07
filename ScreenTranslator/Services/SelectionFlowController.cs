@@ -24,6 +24,7 @@ public sealed class SelectionFlowController
   private readonly Func<string, string?>? _applyLookupHotkey;
   private readonly Func<string, string?>? _applyLookupVoiceHotkey;
   private readonly LookupLatencyTracker? _lookupLatency;
+  private readonly AppUpdateService? _updates;
 
   private OverlayWindow? _overlay;
   private BubbleWindow? _bubble;
@@ -61,7 +62,8 @@ public sealed class SelectionFlowController
     Action? resumeHotkeys,
     Func<string, string?>? applyLookupHotkey,
     Func<string, string?>? applyLookupVoiceHotkey,
-    LookupLatencyTracker? lookupLatency)
+    LookupLatencyTracker? lookupLatency,
+    AppUpdateService? updates = null)
     : this(
       settings,
       new TranslationService(settings),
@@ -78,6 +80,7 @@ public sealed class SelectionFlowController
     _applyLookupHotkey = applyLookupHotkey;
     _applyLookupVoiceHotkey = applyLookupVoiceHotkey;
     _lookupLatency = lookupLatency;
+    _updates = updates;
   }
 
   internal SelectionFlowController(
@@ -223,6 +226,8 @@ public sealed class SelectionFlowController
             _settings, _applyHotkey, _applyPasteHistoryHotkey, _applyScreenshotHotkey, _applyFloatingNoteHotkey,
             _updateClipboardHistoryMaxItems, _suspendHotkeys, _resumeHotkeys, _applyLookupHotkey, _applyLookupVoiceHotkey,
             _lookupLatency);
+          if (_updates is not null)
+            _settingsWindow.AttachUpdates(_updates);
           _settingsWindow.Closed += (_, _) => _settingsWindow = null;
           _settingsWindow.Show();
         }
@@ -238,6 +243,12 @@ public sealed class SelectionFlowController
         System.Windows.MessageBox.Show($"Error logged to: {errorPath}", "Error", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
       }
     });
+  }
+
+  public void ShowUpdates()
+  {
+    ShowSettings();
+    _settingsWindow?.ShowUpdates();
   }
 
   private async Task HandleSelectionAsync(Screen screen, Rectangle rectPx)
