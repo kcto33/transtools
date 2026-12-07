@@ -78,9 +78,24 @@
   <sys:String x:Key="Tray_Status_AutoStartDisabled">Start with Windows disabled</sys:String>
 
   <sys:String x:Key="Settings_WindowTitle">Settings - ScreenTranslator</sys:String>
+  <sys:String x:Key="Settings_Sidebar_Subtitle">Preferences</sys:String>
   <sys:String x:Key="Settings_Tab_General">General</sys:String>
-  <sys:String x:Key="Settings_Tab_API">API Settings</sys:String>
+  <sys:String x:Key="Settings_Tab_Hotkeys">Hotkeys</sys:String>
+  <sys:String x:Key="Settings_Tab_API">API &amp; Services</sys:String>
   <sys:String x:Key="Settings_Tab_BubbleStyle">Bubble Style</sys:String>
+  <sys:String x:Key="Settings_Tab_CaptureNotes">Capture &amp; Notes</sys:String>
+  <sys:String x:Key="Settings_Tab_Updates">Updates</sys:String>
+
+  <sys:String x:Key="Settings_Desc_General">Startup behavior, languages, and Lookup Anything preferences</sys:String>
+  <sys:String x:Key="Settings_Desc_Hotkeys">Click a field and press a key combination. Press Esc to cancel.</sys:String>
+  <sys:String x:Key="Settings_Desc_CaptureNotes">Configure screenshot output, long screenshot tuning, and floating note storage</sys:String>
+  <sys:String x:Key="Settings_Desc_API">Configure shared access, translation engines, and Qwen Lookup API credentials in one place</sys:String>
+  <sys:String x:Key="Settings_Desc_Lookup">Configure Qwen vision and speech models, lookup bubble sizing, and latency stats</sys:String>
+  <sys:String x:Key="Settings_Desc_BubbleStyle">Customize translation, paste history, and Lookup Anything bubbles with live preview</sys:String>
+  <sys:String x:Key="Settings_Desc_Updates">Check for new releases, read release notes, and manage automatic updates</sys:String>
+  <sys:String x:Key="Settings_Section_Clipboard">Clipboard History</sys:String>
+  <sys:String x:Key="Lookup_PreviewText">About $6.40 at recent exchange rates. Click to expand details.</sys:String>
+  <sys:String x:Key="Lookup_BubbleInheritHint">Colors and corner radius follow your Translation Bubble skin. Adjust Lookup bubble font, size, padding, and max width below.</sys:String>
 
   <sys:String x:Key="Settings_SubTab_TranslationBubble">Translation Bubble</sys:String>
   <sys:String x:Key="Settings_SubTab_PasteHistory">Paste History Bubble</sys:String>
@@ -235,8 +250,23 @@ Paste history preview</sys:String>
   <sys:String x:Key="Screenshot_Annotate_Undo">Undo</sys:String>
   <sys:String x:Key="Screenshot_Annotate_Clear">Clear</sys:String>
   <sys:String x:Key="SelectionOverlay_Hint">Drag to select a translation area. Press Esc to cancel.</sys:String>
-  <sys:String x:Key="Bubble_Tooltip">Left-click to switch original/translation. Right-click to copy.</sys:String>
-  <sys:String x:Key="Bubble_CopyStatus">Copied.</sys:String>
+  <sys:String x:Key="Bubble_Tooltip">Left-click to toggle original/translation, drag to move, right-click to copy, middle-click to pin.</sys:String>
+  <sys:String x:Key="Bubble_CopyStatus">Copied</sys:String>
+  <sys:String x:Key="Bubble_CopiedClipboard">Copied to clipboard</sys:String>
+  <sys:String x:Key="Bubble_Translating">Translating…</sys:String>
+  <sys:String x:Key="Bubble_RetranslatingTo">Translating to {0}…</sys:String>
+  <sys:String x:Key="Bubble_Speaking">Reading original aloud</sys:String>
+  <sys:String x:Key="Bubble_SpeakingShort">Reading</sys:String>
+  <sys:String x:Key="Bubble_ClickToStop">Click to stop</sys:String>
+  <sys:String x:Key="Bubble_ShowingOriginal">Showing original</sys:String>
+  <sys:String x:Key="Bubble_ShowingTranslation">Showing translation</sys:String>
+  <sys:String x:Key="Bubble_Pinned">Pinned on screen</sys:String>
+  <sys:String x:Key="Bubble_Unpinned">Unpinned</sys:String>
+  <sys:String x:Key="Bubble_CopyTooltip">Copy text (right-click)</sys:String>
+  <sys:String x:Key="Bubble_PinTooltip">Pin bubble (middle-click)</sys:String>
+  <sys:String x:Key="Bubble_UnpinTooltip">Unpin bubble (middle-click)</sys:String>
+  <sys:String x:Key="Bubble_CloseTooltip">Close bubble</sys:String>
+  <sys:String x:Key="Bubble_RetranslateTooltip">Retranslate to {0}</sys:String>
   <sys:String x:Key="Bubble_SpeakTooltip">Read original aloud</sys:String>
   <sys:String x:Key="Bubble_StopSpeakTooltip">Stop reading</sys:String>
   <sys:String x:Key="ScreenshotOverlay_Hint">Drag to capture. Enter copies, middle-click pins, Esc cancels.</sys:String>
@@ -374,4 +404,20 @@ Paste history preview</sys:String>
   <sys:String x:Key="Update_InstallFailed">The installer did not become ready. The app is still running; you can try again.</sys:String>
   <sys:String x:Key="Update_SettingsSaveFailed">Unable to save settings. Installation has been stopped to keep your configuration intact.</sys:String>
   <sys:String x:Key="Update_Notification">Version {0} is available. Click to view and install the update.</sys:String>
+  <sys:String x:Key="Access_Title">Shared access</sys:String>
+  <sys:String x:Key="Access_Description">Enter an invitation to use translation and Lookup Anything without entering API keys.</sys:String>
+  <sys:String x:Key="Access_Open">Activate or manage shared access</sys:String>
+  <sys:String x:Key="Access_Invite">Invitation code</sys:String>
+  <sys:String x:Key="Access_Endpoint">Activation service URL</sys:String>
+  <sys:String x:Key="Access_Activate">Activate / resume</sys:String>
+  <sys:String x:Key="Access_UseOwn">Use my own settings</sys:String>
+  <sys:String x:Key="Access_Connecting">Connecting to the shared service…</sys:String>
+  <sys:String x:Key="Access_Enabled">Shared access is enabled for translation and Lookup Anything.</sys:String>
+  <sys:String x:Key="Access_EnabledPending">Activated. Translation is ready; the app will retry the Qwen connection in the background.</sys:String>
+  <sys:String x:Key="Access_Disabled">Using your own settings. Enter an invitation, or leave it blank to resume a previous activation.</sys:String>
+  <sys:String x:Key="Access_InvalidInvite">This invitation is invalid, already used, or expired.</sys:String>
+  <sys:String x:Key="Access_ActivationRequired">Shared access has expired. Activate again or contact the person who invited you.</sys:String>
+  <sys:String x:Key="Access_Unavailable">The shared service is temporarily unavailable. Please try again later.</sys:String>
+  <sys:String x:Key="Access_InvalidEndpoint">Enter a valid HTTPS URL for the activation service.</sys:String>
+  <sys:String x:Key="Access_SaveFailed">Unable to save activation. Check that your settings file is writable.</sys:String>
 </ResourceDictionary>

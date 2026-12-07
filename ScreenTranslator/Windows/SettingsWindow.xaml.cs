@@ -1,8 +1,10 @@
 ﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Reflection;
 using System.Security.Cryptography;
+using ScreenTranslator.Interop;
 using ScreenTranslator.Models;
 using ScreenTranslator.Services;
 using WpfColor = System.Windows.Media.Color;
@@ -35,6 +37,8 @@ public partial class SettingsWindow : Window
   private bool _clearYoudaoSecretRequested;
   private string? _existingKeyProtected;
   private string? _existingYoudaoSecretProtected;
+
+  public System.Windows.Media.ImageSource? BrandIcon => AppIconService.TryGetBrandImage();
 
   private readonly List<LanguageChoice> _fromLanguages =
   [
@@ -122,6 +126,7 @@ public partial class SettingsWindow : Window
   {
     InitializeComponent();
     TrySetWindowIcon();
+    SourceInitialized += (_, _) => TryApplyWindowChrome();
     _settings = settings;
     _applyHotkey = applyHotkey;
     _applyPasteHistoryHotkey = applyPasteHistoryHotkey;
@@ -196,14 +201,24 @@ public partial class SettingsWindow : Window
 
   private void TrySetWindowIcon()
   {
+    AppIconService.ApplyWindowIcon(this);
+  }
+
+  private void TryApplyWindowChrome()
+  {
     try
     {
-      var iconUri = new Uri("pack://application:,,,/transtools;component/Assets/tray.ico", UriKind.Absolute);
-      Icon = new System.Windows.Media.Imaging.BitmapImage(iconUri);
+      var hwnd = new WindowInteropHelper(this).Handle;
+      if (hwnd == IntPtr.Zero)
+        return;
+
+      // Blend the Windows 11 native title bar with the light sidebar surface (#F1F3F6 -> BGR 0x00F6F3F1).
+      var captionColor = 0x00F6F3F1;
+      _ = NativeMethods.DwmSetWindowAttribute(hwnd, NativeMethods.DWMWA_CAPTION_COLOR, ref captionColor, sizeof(int));
     }
     catch
     {
-      // Icon not available in single-file publish, ignore
+      // Best-effort styling on Windows 11+; safely ignored elsewhere.
     }
   }
 
@@ -459,6 +474,8 @@ public partial class SettingsWindow : Window
 
     // Paste history bubble controls
     PH_FontFamilyCombo.ItemsSource = _fontFamilies;
+    LookupFontFamilyCombo.ItemsSource = _fontFamilies;
+    LookupFontFamilyCombo.SelectionChanged += (_, _) => UpdateLookupBubblePreview();
 
     PH_FontSizeSlider.ValueChanged += (_, _) => UpdatePasteHistoryBubblePreview();
     PH_CornerRadiusSlider.ValueChanged += (_, _) => UpdatePasteHistoryBubblePreview();
@@ -483,6 +500,9 @@ public partial class SettingsWindow : Window
   {
     // Clipboard history slider handler
     ClipboardHistorySlider.ValueChanged += (_, _) => UpdateClipboardHistoryLabel();
+    LookupFontSize.ValueChanged += (_, _) => UpdateLookupBubbleLabels();
+    LookupPadding.ValueChanged += (_, _) => UpdateLookupBubbleLabels();
+    LookupWidth.ValueChanged += (_, _) => UpdateLookupBubbleLabels();
     LongWheelNotchesSlider.ValueChanged += (_, _) => UpdateLongScreenshotLabels();
     LongFrameIntervalSlider.ValueChanged += (_, _) => UpdateLongScreenshotLabels();
     LongMaxFramesSlider.ValueChanged += (_, _) => UpdateLongScreenshotLabels();
@@ -749,13 +769,14 @@ public partial class SettingsWindow : Window
 
       if (FontFamilyCombo.SelectedItem is string fontFamily)
       {
-        BubblePreviewText.FontFamily = new WpfFontFamily(fontFamily);
+        BubblePreviewText.FontFamily = BubbleSkinService.CreateFontFamily(fontFamily);
       }
     }
     catch
     {
       // Ignore invalid color values
     }
+    UpdateLookupBubblePreview();
     UpdateSkinSelection(false);
   }
 
@@ -816,7 +837,7 @@ public partial class SettingsWindow : Window
 
       if (PH_FontFamilyCombo.SelectedItem is string fontFamily)
       {
-        PH_BubblePreviewText.FontFamily = new WpfFontFamily(fontFamily);
+        PH_BubblePreviewText.FontFamily = BubbleSkinService.CreateFontFamily(fontFamily);
       }
     }
     catch
@@ -869,9 +890,16 @@ public partial class SettingsWindow : Window
     LookupKeyPassword.Password = string.Empty;
     ClearLookupKey.IsChecked = false;
     ClearLookupKey.Visibility = string.IsNullOrWhiteSpace(lookup.KeyProtected) ? Visibility.Collapsed : Visibility.Visible;
+    var lookupFont = !string.IsNullOrWhiteSpace(lookup.FontFamily)
+      ? lookup.FontFamily
+      : _settings.Settings.Bubble?.FontFamily ?? "Segoe UI";
+    EnsureSkinFont(lookupFont);
+    var lookupFontIndex = _fontFamilies.FindIndex(f => f.Equals(lookupFont, StringComparison.OrdinalIgnoreCase));
+    LookupFontFamilyCombo.SelectedIndex = lookupFontIndex >= 0 ? lookupFontIndex : 0;
     LookupFontSize.Value = lookup.FontSize;
     LookupPadding.Value = lookup.Padding;
     LookupWidth.Value = lookup.MaxWidth;
+    UpdateLookupBubbleLabels();
     RefreshLookupInsights();
   }
 
@@ -1025,6 +1053,7 @@ public partial class SettingsWindow : Window
       ? LookupSettings.DefaultSpeechModel
       : LookupSpeechModelText.Text.Trim();
     lookup.KeyProtected = lookupKey;
+    lookup.FontFamily = LookupFontFamilyCombo.SelectedItem as string;
     lookup.FontSize = LookupFontSize.Value;
     lookup.Padding = LookupPadding.Value;
     lookup.MaxWidth = LookupWidth.Value;
@@ -1233,6 +1262,45 @@ public partial class SettingsWindow : Window
   private void UpdateClipboardHistoryLabel()
   {
     ClipboardHistoryLabel.Text = $"{ClipboardHistorySlider.Value:F0}";
+  }
+
+  private void UpdateLookupBubbleLabels()
+  {
+    LookupFontSizeLabel.Text = $"{LookupFontSize.Value:F0} px";
+    LookupPaddingLabel.Text = $"{LookupPadding.Value:F0} px";
+    LookupWidthLabel.Text = $"{LookupWidth.Value:F0} px";
+    UpdateLookupBubblePreview();
+  }
+
+  private void UpdateLookupBubblePreview()
+  {
+    if (LookupBubblePreview is null || LookupBubblePreviewText is null)
+      return;
+
+    try
+    {
+      var appearance = ReadBubbleAppearance(false);
+      var textColor = (WpfColor)WpfColorConverter.ConvertFromString(appearance.TextColor);
+      var borderColor = (WpfColor)WpfColorConverter.ConvertFromString(appearance.BorderColor);
+
+      LookupBubblePreview.Background = BubbleSkinService.CreateBackground(appearance);
+      LookupBubblePreview.BorderBrush = new System.Windows.Media.SolidColorBrush(borderColor);
+      LookupBubblePreview.CornerRadius = new CornerRadius(CornerRadiusSlider.Value);
+      LookupBubblePreview.Padding = new Thickness(LookupPadding.Value);
+      LookupBubblePreview.MaxWidth = Math.Clamp(LookupWidth.Value, 200, 460);
+
+      LookupBubblePreviewText.Foreground = new System.Windows.Media.SolidColorBrush(textColor);
+      LookupBubblePreviewText.FontSize = LookupFontSize.Value;
+      var previewFont = (LookupFontFamilyCombo.SelectedItem as string) ?? (FontFamilyCombo.SelectedItem as string);
+      if (!string.IsNullOrWhiteSpace(previewFont))
+      {
+        LookupBubblePreviewText.FontFamily = BubbleSkinService.CreateFontFamily(previewFont);
+      }
+    }
+    catch
+    {
+      // Ignore invalid color values while typing.
+    }
   }
 
   private void UpdateLongScreenshotLabels()

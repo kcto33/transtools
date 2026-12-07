@@ -113,6 +113,7 @@ public partial class App : System.Windows.Application
     };
     TryRegisterStartupHotkeys();
     _ = Services.StartupWarmupService.RunAsync(Dispatcher, _settings.Settings, _startupWarmupCts.Token);
+    _ = _settings.SharedAccess.RunBackgroundRefreshAsync(_startupWarmupCts.Token);
     _ = _updates.RunAutomaticChecksAsync(() => _settings.Settings.CheckForUpdatesAutomatically, _startupWarmupCts.Token);
   }
 

@@ -17,6 +17,7 @@ public sealed class SettingsService
   public AppSettings Settings { get; private set; } = new();
 
   public string SettingsPath { get; }
+  internal SharedAccessService SharedAccess { get; }
   private string? LegacySettingsPath { get; }
 
   public SettingsService() : this(null)
@@ -25,6 +26,7 @@ public sealed class SettingsService
 
   internal SettingsService(string? settingsPath)
   {
+    SharedAccess = new SharedAccessService(this);
     if (!string.IsNullOrWhiteSpace(settingsPath))
     {
       SettingsPath = Path.GetFullPath(settingsPath);
@@ -56,6 +58,7 @@ public sealed class SettingsService
       Settings.LongScreenshot ??= new();
       Settings.FloatingNotes ??= new();
       Settings.Lookup ??= new();
+      Settings.SharedAccess ??= new();
       ReserveLookupHotkeys();
     }
     catch

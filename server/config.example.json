@@ -1,0 +1,14 @@
+{
+  "database": "/var/lib/transtools-auth/access.sqlite3",
+  "qwen_api_key": "",
+  "qwen_token_url": "https://dashscope.aliyuncs.com/api/v1/tokens",
+  "qwen_endpoint": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+  "qwen_model": "qwen3.8-flash",
+  "qwen_quick_model": null,
+  "qwen_speech_model": "qwen3-asr-flash",
+  "youdao_app_id": "",
+  "youdao_app_secret": "",
+  "youdao_endpoint": "https://openapi.youdao.com/api",
+  "youdao_domain": "general",
+  "token_ttl": 300
+}

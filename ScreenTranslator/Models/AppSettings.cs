@@ -37,6 +37,7 @@ public sealed class AppSettings
 
   public FloatingNoteSettings FloatingNotes { get; set; } = new();
   public LookupSettings Lookup { get; set; } = new();
+  public SharedAccessSettings SharedAccess { get; set; } = new();
 }
 
 public sealed class ProviderSettings

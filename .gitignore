@@ -10,3 +10,7 @@ transtools_error.txt
 .worktrees/
 .superpowers/
 ScreenTranslator.Tests/TestResults/
+__pycache__/
+.pytest_cache/
+server/.venv/
+server/config.local.json

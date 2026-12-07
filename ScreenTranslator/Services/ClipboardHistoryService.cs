@@ -1,11 +1,8 @@
-using System.Runtime.InteropServices;
 using System.Windows.Interop;
 
 using ScreenTranslator.Interop;
 
 using WpfApplication = System.Windows.Application;
-using WpfClipboard = System.Windows.Clipboard;
-using WpfTextDataFormat = System.Windows.TextDataFormat;
 
 namespace ScreenTranslator.Services;
 
@@ -65,19 +62,7 @@ public sealed class ClipboardHistoryService : IDisposable
     // 使用 Interlocked 确保线程安全的写入
     Interlocked.Exchange(ref _suppressTextOnce, text);
 
-    for (var attempt = 0; attempt < 3; attempt++)
-    {
-      ct.ThrowIfCancellationRequested();
-      try
-      {
-        WpfClipboard.SetText(text, WpfTextDataFormat.UnicodeText);
-        return;
-      }
-      catch (Exception ex) when (IsClipboardBusy(ex))
-      {
-        await Task.Delay(20 * (attempt + 1), ct);
-      }
-    }
+    await ClipboardThread.TrySetTextAsync(text, ct);
   }
 
   public IDisposable SuppressTracking()
@@ -130,7 +115,7 @@ public sealed class ClipboardHistoryService : IDisposable
         if (_disposed || Volatile.Read(ref _suppressTrackingDepth) > 0)
           return;
 
-        var text = await TryGetClipboardTextAsync();
+        var text = await ClipboardThread.TryGetTextAsync();
         if (string.IsNullOrWhiteSpace(text))
           return;
 
@@ -173,29 +158,6 @@ public sealed class ClipboardHistoryService : IDisposable
     if (changed)
       HistoryChanged?.Invoke(this, EventArgs.Empty);
   }
-
-  private static async Task<string?> TryGetClipboardTextAsync()
-  {
-    for (var attempt = 0; attempt < 3; attempt++)
-    {
-      try
-      {
-        if (!WpfClipboard.ContainsText(WpfTextDataFormat.UnicodeText))
-          return null;
-
-        return WpfClipboard.GetText(WpfTextDataFormat.UnicodeText);
-      }
-      catch (Exception ex) when (IsClipboardBusy(ex))
-      {
-        await Task.Delay(20 * (attempt + 1));
-      }
-    }
-
-    return null;
-  }
-
-  private static bool IsClipboardBusy(Exception ex) =>
-    ex is COMException || ex is ExternalException;
 
   private void ReleaseTrackingSuppression()
   {

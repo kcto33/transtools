@@ -42,6 +42,13 @@ public sealed class TranslationService
     if (_providerFactory is not null)
       return _providerFactory();
 
+    if (_settings.SharedAccess.IsEnabled)
+    {
+      if (!_settings.SharedAccess.HasTranslation)
+        throw new SharedAccessException("Access_ActivationRequired");
+      return CreateYoudao(_settings.Settings.SharedAccess.Youdao);
+    }
+
     var id = _settings.Settings.ActiveProviderId?.Trim().ToLowerInvariant();
 
     return id switch
@@ -59,6 +66,9 @@ public sealed class TranslationService
     ct.ThrowIfCancellationRequested();
     if (string.IsNullOrWhiteSpace(text))
       return string.Empty;
+
+    if (_settings.SharedAccess.IsEnabled && !_settings.SharedAccess.HasTranslation)
+      await _settings.SharedAccess.RefreshConfigurationAsync(ct);
 
     var provider = CreateProvider();
     var normalizedText = text.Trim();
@@ -206,9 +216,11 @@ public sealed class TranslationService
     return text;
   }
 
-  private ITranslationProvider CreateYoudao()
+  private ITranslationProvider CreateYoudao(ProviderSettings? sharedSettings = null)
   {
-    _settings.Settings.Providers.TryGetValue("youdao", out var ps);
+    var ps = sharedSettings;
+    if (ps is null)
+      _settings.Settings.Providers.TryGetValue("youdao", out ps);
     ps ??= new ProviderSettings();
 
     var endpoint = ps.Endpoint;

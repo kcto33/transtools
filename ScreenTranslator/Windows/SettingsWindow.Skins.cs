@@ -62,6 +62,7 @@ public partial class SettingsWindow
     _fontFamilies.Add(fontFamily);
     FontFamilyCombo.Items.Refresh();
     PH_FontFamilyCombo.Items.Refresh();
+    LookupFontFamilyCombo.Items.Refresh();
   }
 
   private void RefreshSkinChoices()

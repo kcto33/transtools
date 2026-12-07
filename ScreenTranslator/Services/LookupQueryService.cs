@@ -17,15 +17,18 @@ internal sealed class LookupQueryService
   });
 
   private readonly QwenLookupClient _qwen;
+  private readonly SharedAccessService? _sharedAccess;
   private readonly LookupExchangeRates _rates;
   private readonly Func<byte[], CancellationToken, Task<LookupMenuPrice?>> _readMenuPrice;
 
   internal LookupQueryService(
     HttpClient? client = null,
     Func<byte[], CancellationToken, Task<LookupMenuPrice?>>? readMenuPrice = null,
-    string? exchangeRateCachePath = null)
+    string? exchangeRateCachePath = null,
+    SharedAccessService? sharedAccess = null)
   {
-    _qwen = new QwenLookupClient(client ?? SharedClient);
+    _sharedAccess = sharedAccess;
+    _qwen = new QwenLookupClient(client ?? SharedClient, sharedAccess);
     _rates = new LookupExchangeRates(client ?? SharedClient, exchangeRateCachePath);
     _readMenuPrice = readMenuPrice ?? LookupMenuPrice.ReadAsync;
   }
@@ -48,6 +51,7 @@ internal sealed class LookupQueryService
     CancellationToken ct)
   {
     ct.ThrowIfCancellationRequested();
+    settings = _sharedAccess?.ApplyLookupPreset(settings) ?? settings;
     string? transcript = null;
     var target = preferredCurrency;
     LookupVoiceModelAnswer? combined = null;

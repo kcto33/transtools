@@ -146,7 +146,7 @@ public partial class PasteHistoryWindow : Window
 
       var textColor = (WpfColor)WpfColorConverter.ConvertFromString(_bubbleSettings.TextColor);
       ItemsList.Foreground = new SolidColorBrush(textColor);
-      ItemsList.FontFamily = new WpfFontFamily(_bubbleSettings.FontFamily);
+      ItemsList.FontFamily = BubbleSkinService.CreateFontFamily(_bubbleSettings.FontFamily);
       ItemsList.FontSize = _bubbleSettings.FontSize;
 
       // 应用最大宽度比例

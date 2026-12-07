@@ -93,15 +93,7 @@ public partial class FloatingNoteWindow : Window
 
   private void TrySetWindowIcon()
   {
-    try
-    {
-      var iconUri = new Uri("pack://application:,,,/transtools;component/Assets/tray.ico", UriKind.Absolute);
-      Icon = new System.Windows.Media.Imaging.BitmapImage(iconUri);
-    }
-    catch
-    {
-      // Icon may be unavailable in some publish modes.
-    }
+    AppIconService.ApplyWindowIcon(this);
   }
 
   private void OnPreviewMouseDown(object sender, MouseButtonEventArgs e)

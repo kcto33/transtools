@@ -4,6 +4,8 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using ScreenTranslator.Interop;
@@ -24,10 +26,27 @@ namespace ScreenTranslator.Windows;
 
 public sealed partial class LookupBubbleWindow : Window
 {
+  private static readonly WpfBrush StatusNormalBrush = CreateFrozenBrush(0xFF, 0x00, 0x67, 0xC0);
+  private static readonly WpfBrush StatusRunningBrush = CreateFrozenBrush(0xFF, 0x38, 0xBD, 0xF8);
+  private static readonly WpfBrush StatusErrorBrush = CreateFrozenBrush(0xFF, 0xEF, 0x44, 0x44);
+  private static readonly System.Windows.Media.Color DockNormalColor = System.Windows.Media.Color.FromRgb(0x18, 0x18, 0x1B);
+  private static readonly System.Windows.Media.Color DockVoiceColor = System.Windows.Media.Color.FromRgb(0x14, 0x14, 0x16);
+  private static readonly System.Windows.Media.Color DockErrorColor = System.Windows.Media.Color.FromRgb(0x2A, 0x14, 0x17);
+  private static readonly WpfBrush CopyIdleBrush = CreateFrozenBrush(0xFF, 0xD1, 0xD5, 0xDB);
+  private static readonly WpfBrush CopySuccessBrush = CreateFrozenBrush(0xFF, 0x6E, 0xE7, 0xB7);
+
+  private static WpfBrush CreateFrozenBrush(byte a, byte r, byte g, byte b)
+  {
+    var brush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(a, r, g, b));
+    brush.Freeze();
+    return brush;
+  }
+
   private readonly DispatcherTimer _dismissTimer;
   private readonly DispatcherTimer _hoverLeaveTimer;
   private readonly DispatcherTimer _voiceReleaseTimer;
   private readonly DispatcherTimer _foregroundTimer;
+  private readonly DispatcherTimer _copyResetTimer;
   private readonly Func<IntPtr> _getForegroundWindow;
   private readonly double _configuredWidth;
   private WinRect _anchor;
@@ -39,6 +58,11 @@ public sealed partial class LookupBubbleWindow : Window
   private int _visibilityVersion;
   private bool _placed;
   private bool _placing;
+  private bool _dragPending;
+  private bool _isDragging;
+  private bool _userDragged;
+  private NativeMethods.POINT _dragStartCursor;
+  private WinPoint _dragStartWindowPos;
   private bool _hoverVisible;
   private bool _expanded;
   private bool _queryRunning;
@@ -48,6 +72,8 @@ public sealed partial class LookupBubbleWindow : Window
   private bool _selectionPreviewExpanded;
   private bool _retryAvailable;
   private bool _recording;
+  private bool _voiceEqRunning;
+  private bool _copiedFeedback;
   private int _voiceMouseKey;
   private string _voiceTranscript = string.Empty;
   private string? _voiceStatus;
@@ -71,8 +97,12 @@ public sealed partial class LookupBubbleWindow : Window
     _getForegroundWindow = getForegroundWindow ?? NativeMethods.GetForegroundWindow;
     appearance ??= new BubbleSettings();
     _configuredWidth = Clamp(settings.MaxWidth, 200, 640, 350);
-    Chrome.Padding = new Thickness(Clamp(settings.Padding, 4, 24, 10));
-    Chrome.CornerRadius = new CornerRadius(Clamp(appearance.CornerRadius, 0, 24, 8));
+    var pad = Clamp(settings.Padding, 4, 24, 12);
+    ContentBorder.Padding = new Thickness(pad, Math.Max(8, pad - 1), pad, Math.Max(8, pad - 1));
+    var radius = Clamp(appearance.CornerRadius, 0, 24, 10);
+    Chrome.CornerRadius = new CornerRadius(radius);
+    var innerRadius = Math.Max(0, radius - 1);
+    Actions.CornerRadius = new CornerRadius(0, 0, innerRadius, innerRadius);
     try
     {
       Chrome.Background = BubbleSkinService.CreateBackground(appearance);
@@ -83,8 +113,8 @@ public sealed partial class LookupBubbleWindow : Window
     }
     Chrome.BorderBrush = ToBrush(appearance.BorderColor, Chrome.BorderBrush);
     Chrome.SetValue(WpfTextElement.ForegroundProperty, ToBrush(appearance.TextColor, Summary.Foreground));
-    if (!string.IsNullOrWhiteSpace(appearance.FontFamily))
-      Chrome.SetValue(WpfTextElement.FontFamilyProperty, new System.Windows.Media.FontFamily(appearance.FontFamily));
+    var resolvedFont = !string.IsNullOrWhiteSpace(settings.FontFamily) ? settings.FontFamily : appearance.FontFamily;
+    Chrome.SetValue(WpfTextElement.FontFamilyProperty, BubbleSkinService.CreateFontFamily(resolvedFont));
     Summary.FontSize = Clamp(settings.FontSize, 11, 24, 14);
     Summary.LineHeight = Math.Ceiling(Summary.FontSize * 1.42);
     Summary.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
@@ -97,8 +127,19 @@ public sealed partial class LookupBubbleWindow : Window
     _voiceReleaseTimer.Tick += OnVoiceReleaseTimerTick;
     _foregroundTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
     _foregroundTimer.Tick += (_, _) => CheckForegroundWindow();
+    _copyResetTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1300) };
+    _copyResetTimer.Tick += (_, _) =>
+    {
+      _copyResetTimer.Stop();
+      _copiedFeedback = false;
+      UpdateCopyAnswerButton();
+    };
     MouseEnter += OnBubbleMouseEnter;
     MouseLeave += OnBubbleMouseLeave;
+    PreviewMouseLeftButtonDown += OnBubblePreviewLeftButtonDown;
+    PreviewMouseMove += OnBubblePreviewMouseMove;
+    PreviewMouseLeftButtonUp += OnBubblePreviewLeftButtonUp;
+    LostMouseCapture += OnBubbleLostMouseCapture;
     SizeChanged += (_, _) => Place(reanchor: false);
     DpiChanged += (_, _) => Dispatcher.BeginInvoke(new Action(() => Place(reanchor: false)));
     IsVisibleChanged += (_, _) =>
@@ -121,6 +162,7 @@ public sealed partial class LookupBubbleWindow : Window
   internal void ShowAt(WinRect anchor)
   {
     _anchor = anchor;
+    _userDragged = false;
     var work = Screen.FromRectangle(_anchor).WorkingArea;
     var dpi = ScreenMetricsService.GetDpiScaleForBounds(work);
     MaxWidth = Math.Min(_configuredWidth, Math.Max(1, (work.Width - 16) / dpi.DpiScaleX));
@@ -237,10 +279,12 @@ public sealed partial class LookupBubbleWindow : Window
   {
     StopDismissalMonitoring();
     FinishVoiceHold(send: false);
+    SetVoiceEqActive(false);
     _supplementSelections = [];
     ClearSelectionPreview();
     _dismissTimer.Stop();
     _hoverLeaveTimer.Stop();
+    _copyResetTimer.Stop();
     base.OnClosed(e);
   }
 
@@ -351,6 +395,10 @@ public sealed partial class LookupBubbleWindow : Window
     AutomationProperties.SetName(SummaryButton, _answer.Summary);
     Chevron.Text = showingDetails ? "\uE70E" : "\uE70D";
     Chevron.Visibility = hasDetails ? Visibility.Visible : Visibility.Collapsed;
+    ChevronPill.Visibility = Chevron.Visibility;
+    StatusDot.Fill = _retryAvailable && !_supplementing
+      ? StatusErrorBrush
+      : _queryRunning ? StatusRunningBrush : StatusNormalBrush;
     if (DetailsText.Text != _answer.Details)
       DetailsText.Text = _answer.Details;
     DetailsText.Visibility = _answer.Details.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -382,6 +430,9 @@ public sealed partial class LookupBubbleWindow : Window
     var compactRetry = showRetry && !showOtherActions;
     AddSelectionButton.Visibility = compactRetry ? Visibility.Collapsed : Visibility.Visible;
     AddSelectionButton.IsEnabled = !_selecting && _voiceStatus is null && _voiceHold is null;
+    CopyAnswerButton.Visibility = _supplementing || compactRetry || _queryRunning ? Visibility.Collapsed : Visibility.Visible;
+    CopyAnswerButton.IsEnabled = !string.IsNullOrWhiteSpace(_answer.Summary);
+    UpdateCopyAnswerButton();
     var voiceAvailable = !_supplementing && !_selecting && _voiceStatus is null && _voiceHold is null;
     VoiceButton.Visibility = _supplementing || compactRetry ? Visibility.Collapsed : Visibility.Visible;
     VoiceButton.IsEnabled = voiceAvailable || ReferenceEquals(_voiceHoldButton, VoiceButton);
@@ -396,21 +447,29 @@ public sealed partial class LookupBubbleWindow : Window
     var activity = _voiceStatus ?? string.Empty;
     if (ActivityText.Text != activity)
       ActivityText.Text = activity;
-    ActivityText.Visibility = _voiceStatus is null ? Visibility.Collapsed : Visibility.Visible;
+    var hasActivity = _voiceStatus is not null;
+    ActivityText.Visibility = hasActivity ? Visibility.Visible : Visibility.Collapsed;
+    RecordingDot.Visibility = _recording ? Visibility.Visible : Visibility.Collapsed;
+    VoiceEqBars.Visibility = _recording ? Visibility.Visible : Visibility.Collapsed;
+    VoiceActivityRow.Visibility = hasActivity || _recording ? Visibility.Visible : Visibility.Collapsed;
+    SetVoiceEqActive(_recording);
+    DockBrush.Color = showRetry ? DockErrorColor : _recording ? DockVoiceColor : DockNormalColor;
 
     _dismissTimer.Stop();
     if (IsVisible && !_supplementing && !_hoverVisible && !showingDetails && !_queryRunning && !_selecting &&
-        _voiceStatus is null && _voiceHold is null)
+        !_isDragging && _voiceStatus is null && _voiceHold is null)
       _dismissTimer.Start();
   }
 
   private void Place(bool reanchor)
   {
-    if (_placing || _hwnd == IntPtr.Zero || !IsVisible || ActualWidth < 1 || ActualHeight < 1)
+    if (_placing || _isDragging || _hwnd == IntPtr.Zero || !IsVisible || ActualWidth < 1 || ActualHeight < 1)
       return;
 
-    var work = Screen.FromRectangle(_anchor).WorkingArea;
     var hasRect = NativeMethods.GetWindowRect(_hwnd, out var currentRect);
+    var work = _userDragged && hasRect
+      ? Screen.FromPoint(new WinPoint(currentRect.Left, currentRect.Top)).WorkingArea
+      : Screen.FromRectangle(_anchor).WorkingArea;
     var dpi = ScreenMetricsService.GetDpiScale(this);
     // SizeChanged sees the new WPF size before SizeToContent updates the native window.
     var widthPx = (int)Math.Ceiling(ActualWidth * dpi.DpiScaleX);
@@ -419,7 +478,7 @@ public sealed partial class LookupBubbleWindow : Window
     if (size.Width < 1 || size.Height < 1)
       return;
 
-    var keepAnchor = !reanchor && _placed && (_supplementing || _hoverVisible || _expanded || _voiceStatus is not null);
+    var keepAnchor = !reanchor && _placed && (_userDragged || _supplementing || _hoverVisible || _expanded || _voiceStatus is not null);
     var position = keepAnchor
       ? ClampToWorkingArea(hasRect ? currentRect.Left : _placedPos.X, hasRect ? currentRect.Top : _placedPos.Y, size, work)
       : BubblePlacementService.Place(_anchor, size, work);
@@ -460,6 +519,120 @@ public sealed partial class LookupBubbleWindow : Window
         return false;
     }
     return true;
+  }
+
+  private void OnBubblePreviewLeftButtonDown(object sender, WpfMouseButtonEventArgs e)
+  {
+    if (_hwnd == IntPtr.Zero || _voiceHold is not null || IsNonDragControl(e.OriginalSource as DependencyObject))
+    {
+      _dragPending = false;
+      return;
+    }
+
+    if (NativeMethods.GetCursorPos(out var cursor) && NativeMethods.GetWindowRect(_hwnd, out var rect))
+    {
+      _dragPending = true;
+      _isDragging = false;
+      _dragStartCursor = cursor;
+      _dragStartWindowPos = new WinPoint(rect.Left, rect.Top);
+    }
+  }
+
+  private void OnBubblePreviewMouseMove(object sender, WpfMouseEventArgs e)
+  {
+    if (!_dragPending)
+      return;
+
+    if (e.LeftButton != System.Windows.Input.MouseButtonState.Pressed)
+    {
+      EndDrag();
+      return;
+    }
+
+    if (!NativeMethods.GetCursorPos(out var cur))
+      return;
+
+    var dx = cur.X - _dragStartCursor.X;
+    var dy = cur.Y - _dragStartCursor.Y;
+
+    if (!_isDragging)
+    {
+      if (Math.Abs(dx) < 5 && Math.Abs(dy) < 5)
+        return;
+
+      _isDragging = true;
+      _userDragged = true;
+      _dismissTimer.Stop();
+      CaptureMouse();
+    }
+
+    var nextX = _dragStartWindowPos.X + dx;
+    var nextY = _dragStartWindowPos.Y + dy;
+    _placedPos = new WinPoint(nextX, nextY);
+    NativeMethods.SetWindowPos(
+      _hwnd,
+      IntPtr.Zero,
+      nextX,
+      nextY,
+      0,
+      0,
+      NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+    e.Handled = true;
+  }
+
+  private void OnBubblePreviewLeftButtonUp(object sender, WpfMouseButtonEventArgs e)
+  {
+    if (!_dragPending)
+      return;
+
+    var wasDragging = _isDragging;
+    EndDrag();
+
+    if (wasDragging)
+    {
+      e.Handled = true;
+      Refresh();
+    }
+  }
+
+  private void OnBubbleLostMouseCapture(object sender, WpfMouseEventArgs e)
+  {
+    if (_isDragging)
+    {
+      EndDrag();
+      Refresh();
+    }
+  }
+
+  private void EndDrag()
+  {
+    _dragPending = false;
+    _isDragging = false;
+    if (IsMouseCaptured)
+      ReleaseMouseCapture();
+  }
+
+  private bool IsNonDragControl(DependencyObject? source)
+  {
+    var current = source;
+    while (current is not null && !ReferenceEquals(current, this))
+    {
+      if (current is System.Windows.Controls.Primitives.ScrollBar)
+        return true;
+
+      if (current is System.Windows.Controls.Primitives.ButtonBase button && !ReferenceEquals(button, SummaryButton))
+        return true;
+
+      if (current is not Visual and not System.Windows.Media.Media3D.Visual3D)
+      {
+        current = LogicalTreeHelper.GetParent(current);
+        continue;
+      }
+
+      current = VisualTreeHelper.GetParent(current);
+    }
+
+    return false;
   }
 
   private void ToggleDetails_Click(object sender, RoutedEventArgs e)
@@ -616,6 +789,77 @@ public sealed partial class LookupBubbleWindow : Window
 
   private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
+  private async void CopyAnswer_Click(object sender, RoutedEventArgs e)
+  {
+    var text = _expanded && !string.IsNullOrWhiteSpace(_answer.Details)
+      ? $"{_answer.Summary}{Environment.NewLine}{_answer.Details}"
+      : _answer.Summary;
+    if (string.IsNullOrWhiteSpace(text))
+      return;
+
+    try
+    {
+      if (await ClipboardThread.TrySetTextAsync(text) && IsVisible)
+      {
+        _copiedFeedback = true;
+        UpdateCopyAnswerButton();
+        _copyResetTimer.Stop();
+        _copyResetTimer.Start();
+      }
+    }
+    catch
+    {
+      // Clipboard may be transiently busy.
+    }
+  }
+
+  private void UpdateCopyAnswerButton()
+  {
+    CopyAnswerButton.Content = _copiedFeedback
+      ? "✓ " + LocalizationService.GetString("Bubble_CopyStatus", "Copied")
+      : LocalizationService.GetString("Screenshot_Copy", "Copy");
+    CopyAnswerButton.Foreground = _copiedFeedback ? CopySuccessBrush : CopyIdleBrush;
+  }
+
+  private void SetVoiceEqActive(bool active)
+  {
+    if (_voiceEqRunning == active)
+      return;
+
+    _voiceEqRunning = active;
+    if (active)
+    {
+      StartEqBar(LookupEq1, 0.28, 1.0, 360, 0);
+      StartEqBar(LookupEq2, 0.34, 1.0, 300, 75);
+      StartEqBar(LookupEq3, 0.24, 1.0, 260, 140);
+      StartEqBar(LookupEq4, 0.36, 0.96, 340, 40);
+      StartEqBar(LookupEq5, 0.30, 0.92, 400, 180);
+    }
+    else
+    {
+      LookupEq1.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+      LookupEq2.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+      LookupEq3.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+      LookupEq4.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+      LookupEq5.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+    }
+  }
+
+  private static void StartEqBar(ScaleTransform target, double from, double to, int durationMs, int beginMs)
+  {
+    var anim = new DoubleAnimation
+    {
+      From = from,
+      To = to,
+      Duration = TimeSpan.FromMilliseconds(durationMs),
+      BeginTime = TimeSpan.FromMilliseconds(beginMs),
+      AutoReverse = true,
+      RepeatBehavior = RepeatBehavior.Forever,
+      EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
+    };
+    target.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
+  }
+
   private void OpenSource_Click(object sender, RoutedEventArgs e)
   {
     if (sender is not WpfButton { Tag: Uri url } || url.Scheme != Uri.UriSchemeHttps)
@@ -629,6 +873,7 @@ public sealed partial class LookupBubbleWindow : Window
     {
       ActivityText.Text = LocalizationService.S("Lookup_SourceOpenFailed");
       ActivityText.Visibility = Visibility.Visible;
+      VoiceActivityRow.Visibility = Visibility.Visible;
     }
   }
 

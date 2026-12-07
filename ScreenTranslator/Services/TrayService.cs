@@ -251,71 +251,7 @@ public sealed class TrayService : IDisposable
     if (_trayIcon is not null)
       return _trayIcon;
 
-    // First try to load from embedded resource
-    try
-    {
-      var resourceUri = new Uri("pack://application:,,,/transtools;component/Assets/tray.ico", UriKind.Absolute);
-      var streamInfo = System.Windows.Application.GetResourceStream(resourceUri);
-      if (streamInfo?.Stream is not null)
-      {
-        using var stream = streamInfo.Stream;
-        _trayIcon = new System.Drawing.Icon(stream);
-        _trayIconOwned = true;
-        return _trayIcon;
-      }
-    }
-    catch
-    {
-      // ignore and try file paths
-    }
-
-    // Try multiple possible locations for the icon
-    var possiblePaths = new[]
-    {
-      Path.Combine(AppContext.BaseDirectory, "Assets", "tray.ico"),
-      Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Assets", "tray.ico"),
-      Path.Combine(Environment.CurrentDirectory, "Assets", "tray.ico"),
-      Path.Combine(Path.GetDirectoryName(Environment.ProcessPath ?? "") ?? "", "Assets", "tray.ico"),
-    };
-
-    foreach (var assetIcon in possiblePaths)
-    {
-      if (File.Exists(assetIcon))
-      {
-        try
-        {
-          _trayIcon = new System.Drawing.Icon(assetIcon);
-          _trayIconOwned = true;
-          return _trayIcon;
-        }
-        catch
-        {
-          // ignore and try next
-        }
-      }
-    }
-
-    var exePath = Environment.ProcessPath;
-    if (!string.IsNullOrWhiteSpace(exePath))
-    {
-      try
-      {
-        var icon = System.Drawing.Icon.ExtractAssociatedIcon(exePath);
-        if (icon is not null)
-        {
-          _trayIconOwned = true;
-          _trayIcon = (System.Drawing.Icon)icon.Clone();
-          return _trayIcon;
-        }
-      }
-      catch
-      {
-        // ignore and fall back
-      }
-    }
-
-    _trayIconOwned = false;
-    _trayIcon = System.Drawing.SystemIcons.Application;
+    _trayIcon = AppIconService.CreateTrayIcon(out _trayIconOwned);
     return _trayIcon;
   }
 }

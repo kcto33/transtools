@@ -262,7 +262,7 @@ public sealed class SelectionFlowController
 
     // Show bubble immediately with placeholder.
     _bubble?.Close();
-    _bubble = new BubbleWindow(screen, _settings.Settings.Bubble);
+    _bubble = new BubbleWindow(screen, _settings.Settings.Bubble, RetranslateBubbleTextAsync);
     _bubble.ShowPlaceholder(rectPx);
     var bubble = _bubble;
 
@@ -276,7 +276,7 @@ public sealed class SelectionFlowController
       if (!ct.IsCancellationRequested)
       {
         if (bubble.IsVisible)
-          bubble.SetTranslation(rectPx, translated, text, sourceLanguage: _settings.Settings.DefaultFrom);
+          bubble.SetTranslation(rectPx, translated, text, sourceLanguage: _settings.Settings.DefaultFrom, targetLanguage: _settings.Settings.DefaultTo);
       }
     }
     catch (OperationCanceledException)
@@ -313,7 +313,7 @@ public sealed class SelectionFlowController
     var anchorRect = CreateCursorAnchor(screen, p);
 
     _bubble?.Close();
-    _bubble = new BubbleWindow(screen, _settings.Settings.Bubble);
+    _bubble = new BubbleWindow(screen, _settings.Settings.Bubble, RetranslateBubbleTextAsync);
     _bubble.ShowPlaceholder(anchorRect);
     var bubble = _bubble;
 
@@ -321,7 +321,7 @@ public sealed class SelectionFlowController
     {
       var translated = await _translation.TranslateAsync(text, _settings.Settings.DefaultFrom, _settings.Settings.DefaultTo, ct);
       if (!ct.IsCancellationRequested && bubble.IsVisible)
-        bubble.SetTranslation(anchorRect, translated, text, sourceLanguage: _settings.Settings.DefaultFrom);
+        bubble.SetTranslation(anchorRect, translated, text, sourceLanguage: _settings.Settings.DefaultFrom, targetLanguage: _settings.Settings.DefaultTo);
     }
     catch (OperationCanceledException)
     {
@@ -336,6 +336,11 @@ public sealed class SelectionFlowController
         bubble.SetTranslation(anchorRect, displayMessage, text, fullMessage, _settings.Settings.DefaultFrom);
       }
     }
+  }
+
+  private Task<string> RetranslateBubbleTextAsync(string text, string targetLanguage, CancellationToken ct)
+  {
+    return _translation.TranslateAsync(text, "auto", targetLanguage, ct);
   }
 
   private static Rectangle CreateCursorAnchor(Screen screen, NativeMethods.POINT cursorPos)

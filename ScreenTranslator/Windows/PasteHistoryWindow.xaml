@@ -9,7 +9,10 @@
         ResizeMode="NoResize"
         SizeToContent="WidthAndHeight"
         ShowActivated="False"
-        Focusable="False">
+        Focusable="False"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display">
   <Window.Resources>
     <Style TargetType="ListBox">
       <Setter Property="Background" Value="Transparent" />

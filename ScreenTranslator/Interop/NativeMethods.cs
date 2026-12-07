@@ -160,8 +160,14 @@ internal static class NativeMethods
   // Windows 10 2004+ (build 19041): excludes window from screen capture.
   internal const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
 
+  // Windows 11 (build 22000+): DWM caption color & corner preference.
+  internal const int DWMWA_CAPTION_COLOR = 35;
+
   [DllImport("user32.dll", SetLastError = true)]
   internal static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);
+
+  [DllImport("dwmapi.dll")]
+  internal static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
   internal delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
 
@@ -197,6 +203,39 @@ internal static class NativeMethods
 
   [DllImport("user32.dll")]
   internal static extern uint GetClipboardSequenceNumber();
+
+  internal const uint CF_UNICODETEXT = 13;
+  internal const uint GMEM_MOVEABLE = 0x0002;
+
+  [DllImport("user32.dll", SetLastError = true)]
+  internal static extern bool OpenClipboard(IntPtr hWndNewOwner);
+
+  [DllImport("user32.dll", SetLastError = true)]
+  internal static extern bool CloseClipboard();
+
+  [DllImport("user32.dll", SetLastError = true)]
+  internal static extern bool EmptyClipboard();
+
+  [DllImport("user32.dll", SetLastError = true)]
+  internal static extern IntPtr SetClipboardData(uint uFormat, IntPtr hMem);
+
+  [DllImport("user32.dll", SetLastError = true)]
+  internal static extern IntPtr GetClipboardData(uint uFormat);
+
+  [DllImport("user32.dll")]
+  internal static extern bool IsClipboardFormatAvailable(uint format);
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  internal static extern IntPtr GlobalAlloc(uint uFlags, UIntPtr dwBytes);
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  internal static extern IntPtr GlobalLock(IntPtr hMem);
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  internal static extern bool GlobalUnlock(IntPtr hMem);
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  internal static extern IntPtr GlobalFree(IntPtr hMem);
 
   [StructLayout(LayoutKind.Sequential)]
   internal struct POINT

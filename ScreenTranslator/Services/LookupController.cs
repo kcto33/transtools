@@ -63,7 +63,8 @@ internal sealed class LookupController : IDisposable
     SettingsService settings, ClipboardHistoryService clipboard, ScreenshotController screenshots, Action<string> showStatus,
     LookupLatencyTracker? latencyTracker = null)
     : this(settings, new SelectedTextCaptureService(clipboard).TryCaptureAsync, screenshots.SelectLookupRegionsAsync,
-      showStatus, new LookupQueryService(exchangeRateCachePath: LookupExchangeRates.GetDefaultCachePath(settings.SettingsPath)),
+      showStatus, new LookupQueryService(exchangeRateCachePath: LookupExchangeRates.GetDefaultCachePath(settings.SettingsPath),
+        sharedAccess: settings.SharedAccess),
       LookupMicrophone.RecordAsync, latencyTracker: latencyTracker ?? LookupLatencyTracker.ForSettingsPath(settings.SettingsPath))
   {
   }
@@ -548,6 +549,7 @@ internal sealed class LookupController : IDisposable
   private static string ErrorKey(Exception exception) => exception switch
   {
     LookupException error => error.MessageKey,
+    SharedAccessException error => error.MessageKey,
     OperationCanceledException => "Lookup_TimedOut",
     _ => "Lookup_RequestFailed",
   };

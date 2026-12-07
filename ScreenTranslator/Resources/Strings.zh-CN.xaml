@@ -78,9 +78,24 @@
   <sys:String x:Key="Tray_Status_AutoStartDisabled">已关闭开机启动</sys:String>
 
   <sys:String x:Key="Settings_WindowTitle">设置 - 屏幕翻译器</sys:String>
+  <sys:String x:Key="Settings_Sidebar_Subtitle">偏好设置</sys:String>
   <sys:String x:Key="Settings_Tab_General">通用</sys:String>
-  <sys:String x:Key="Settings_Tab_API">API 设置</sys:String>
-  <sys:String x:Key="Settings_Tab_BubbleStyle">气泡样式</sys:String>
+  <sys:String x:Key="Settings_Tab_Hotkeys">快捷键</sys:String>
+  <sys:String x:Key="Settings_Tab_API">API 与服务</sys:String>
+  <sys:String x:Key="Settings_Tab_BubbleStyle">气泡外观</sys:String>
+  <sys:String x:Key="Settings_Tab_CaptureNotes">截图与便签</sys:String>
+  <sys:String x:Key="Settings_Tab_Updates">应用更新</sys:String>
+
+  <sys:String x:Key="Settings_Desc_General">启动行为、语言方向与万物查询偏好统计</sys:String>
+  <sys:String x:Key="Settings_Desc_Hotkeys">点击输入框后直接按下组合键，按 Esc 取消录入</sys:String>
+  <sys:String x:Key="Settings_Desc_CaptureNotes">管理截图保存方式、长截图拼接参数与便签目录</sys:String>
+  <sys:String x:Key="Settings_Desc_API">统一配置共享接入、翻译引擎与万物查询（千问）API 凭证</sys:String>
+  <sys:String x:Key="Settings_Desc_Lookup">配置千问多模态模型、查询气泡样式与响应统计</sys:String>
+  <sys:String x:Key="Settings_Desc_BubbleStyle">统一调整翻译、历史粘贴与万物查询气泡的外观和尺寸并实时预览</sys:String>
+  <sys:String x:Key="Settings_Desc_Updates">检查新版本、查看发布说明并管理自动更新</sys:String>
+  <sys:String x:Key="Settings_Section_Clipboard">剪贴板历史</sys:String>
+  <sys:String x:Key="Lookup_PreviewText">约合人民币 ¥46.5（按近期汇率估算），点击可展开详情。</sys:String>
+  <sys:String x:Key="Lookup_BubbleInheritHint">配色与圆角自动沿用「翻译气泡」当前皮肤，下方可单独调整万物查询气泡的字体、字号、内边距与最大宽度。</sys:String>
 
   <sys:String x:Key="Settings_SubTab_TranslationBubble">翻译气泡</sys:String>
   <sys:String x:Key="Settings_SubTab_PasteHistory">历史粘贴气泡</sys:String>
@@ -235,8 +250,23 @@ Paste history preview</sys:String>
   <sys:String x:Key="Screenshot_Annotate_Undo">撤销</sys:String>
   <sys:String x:Key="Screenshot_Annotate_Clear">清除标注</sys:String>
   <sys:String x:Key="SelectionOverlay_Hint">拖拽选择翻译区域，按 Esc 取消。</sys:String>
-  <sys:String x:Key="Bubble_Tooltip">左键切换原文/译文，右键复制。</sys:String>
-  <sys:String x:Key="Bubble_CopyStatus">已复制。</sys:String>
+  <sys:String x:Key="Bubble_Tooltip">左键切换原文/译文，拖动可移动，右键复制，中键钉住。</sys:String>
+  <sys:String x:Key="Bubble_CopyStatus">已复制</sys:String>
+  <sys:String x:Key="Bubble_CopiedClipboard">已复制到剪贴板</sys:String>
+  <sys:String x:Key="Bubble_Translating">正在翻译…</sys:String>
+  <sys:String x:Key="Bubble_RetranslatingTo">正在翻译为 {0}…</sys:String>
+  <sys:String x:Key="Bubble_Speaking">正在朗读原文</sys:String>
+  <sys:String x:Key="Bubble_SpeakingShort">朗读中</sys:String>
+  <sys:String x:Key="Bubble_ClickToStop">点击停止</sys:String>
+  <sys:String x:Key="Bubble_ShowingOriginal">已切换至原文</sys:String>
+  <sys:String x:Key="Bubble_ShowingTranslation">已切换至译文</sys:String>
+  <sys:String x:Key="Bubble_Pinned">已钉住，不会自动关闭</sys:String>
+  <sys:String x:Key="Bubble_Unpinned">已取消钉住</sys:String>
+  <sys:String x:Key="Bubble_CopyTooltip">复制内容（右键）</sys:String>
+  <sys:String x:Key="Bubble_PinTooltip">钉住气泡（中键）</sys:String>
+  <sys:String x:Key="Bubble_UnpinTooltip">取消钉住（中键）</sys:String>
+  <sys:String x:Key="Bubble_CloseTooltip">关闭气泡</sys:String>
+  <sys:String x:Key="Bubble_RetranslateTooltip">原地重译为 {0}</sys:String>
   <sys:String x:Key="Bubble_SpeakTooltip">朗读原文</sys:String>
   <sys:String x:Key="Bubble_StopSpeakTooltip">停止朗读</sys:String>
   <sys:String x:Key="ScreenshotOverlay_Hint">拖拽截图，Enter 复制，鼠标中键贴图，Esc 取消。</sys:String>
@@ -374,4 +404,20 @@ Paste history preview</sys:String>
   <sys:String x:Key="Update_InstallFailed">安装器未准备就绪，应用仍在运行，可重新尝试。</sys:String>
   <sys:String x:Key="Update_SettingsSaveFailed">设置保存失败，已停止安装以保留原有配置。</sys:String>
   <sys:String x:Key="Update_Notification">发现新版本 {0}，点击查看并安装更新。</sys:String>
+  <sys:String x:Key="Access_Title">朋友共享服务</sys:String>
+  <sys:String x:Key="Access_Description">输入收到的邀请码，即可使用翻译和万物查询，无需填写 API Key。</sys:String>
+  <sys:String x:Key="Access_Open">激活或管理共享服务</sys:String>
+  <sys:String x:Key="Access_Invite">邀请码</sys:String>
+  <sys:String x:Key="Access_Endpoint">授权服务地址</sys:String>
+  <sys:String x:Key="Access_Activate">激活 / 恢复使用</sys:String>
+  <sys:String x:Key="Access_UseOwn">使用自己的配置</sys:String>
+  <sys:String x:Key="Access_Connecting">正在连接共享服务…</sys:String>
+  <sys:String x:Key="Access_Enabled">已启用共享服务，翻译和万物查询可直接使用。</sys:String>
+  <sys:String x:Key="Access_EnabledPending">已激活，翻译可直接使用；千问暂时连接失败，将在后台自动重试。</sys:String>
+  <sys:String x:Key="Access_Disabled">当前使用自己的配置。输入邀请码激活，或留空恢复之前的激活。</sys:String>
+  <sys:String x:Key="Access_InvalidInvite">邀请码无效、已使用或已过期，请确认后重试。</sys:String>
+  <sys:String x:Key="Access_ActivationRequired">共享服务激活已失效，请重新激活或联系提供邀请码的人。</sys:String>
+  <sys:String x:Key="Access_Unavailable">暂时无法连接共享服务，请稍后重试。</sys:String>
+  <sys:String x:Key="Access_InvalidEndpoint">授权服务地址需要使用有效的 HTTPS 地址。</sys:String>
+  <sys:String x:Key="Access_SaveFailed">无法保存激活信息，请检查设置文件是否可写。</sys:String>
 </ResourceDictionary>

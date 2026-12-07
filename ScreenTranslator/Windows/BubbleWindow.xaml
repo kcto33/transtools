@@ -9,20 +9,60 @@
         ResizeMode="NoResize"
         SizeToContent="WidthAndHeight"
         ShowActivated="False"
-        Focusable="False">
+        Focusable="False"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display">
+  <Window.Resources>
+    <Style x:Key="StripActionButton" TargetType="Button">
+      <Setter Property="Focusable" Value="False" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="#E5E7EB" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="6,2" />
+      <Setter Property="Height" Value="22" />
+      <Setter Property="FontSize" Value="11.5" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Pill"
+                    Background="{TemplateBinding Background}"
+                    CornerRadius="5"
+                    Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Pill" Property="Background" Value="#24FFFFFF" />
+                <Setter Property="Foreground" Value="White" />
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Pill" Property="Background" Value="#36FFFFFF" />
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Pill" Property="Opacity" Value="0.45" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+
   <Border x:Name="Chrome"
           Background="#F7F7F5"
-          CornerRadius="8"
+          CornerRadius="10"
           BorderThickness="1"
           BorderBrush="#22000000"
-          Padding="12">
+          Padding="0">
     <Border.ToolTip>
       <ToolTip Background="Transparent"
                BorderThickness="0"
                Padding="0"
                HasDropShadow="False">
         <Border Background="#99333333"
-                CornerRadius="4"
+                CornerRadius="6"
                 Padding="8,5">
           <TextBlock Text="{DynamicResource Bubble_Tooltip}"
                      Foreground="White"
@@ -30,56 +70,319 @@
         </Border>
       </ToolTip>
     </Border.ToolTip>
+
     <Grid>
       <Grid.RowDefinitions>
         <RowDefinition Height="Auto" />
         <RowDefinition Height="Auto" />
       </Grid.RowDefinitions>
-      <TextBlock x:Name="TranslationText"
-                 FontSize="14"
-                 FontFamily="Segoe UI"
-                 Foreground="#111111"
-                 TextWrapping="Wrap" />
-      <Border x:Name="SpeakButton"
-              Grid.Row="1"
-              Background="Transparent"
-              HorizontalAlignment="Right"
-              Margin="0,6,0,0"
-              Cursor="Hand"
-              Visibility="Collapsed"
-              MouseLeftButtonDown="OnSpeakButtonMouseDown">
-        <Border.ToolTip>
-          <ToolTip Background="Transparent"
-                   BorderThickness="0"
-                   Padding="0"
-                   HasDropShadow="False">
-            <Border Background="#99333333"
-                    CornerRadius="4"
-                    Padding="8,5">
-              <TextBlock x:Name="SpeakTooltipText"
-                         Foreground="White"
-                         FontSize="12" />
+
+      <!-- Main Compact Content Row -->
+      <Border x:Name="ContentBorder" Grid.Row="0" Padding="12,10">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+
+          <TextBlock x:Name="TranslationText"
+                     Grid.Column="0"
+                     FontSize="14"
+                     FontFamily="Segoe UI, Microsoft YaHei UI"
+                     Foreground="#111111"
+                     TextWrapping="Wrap"
+                     VerticalAlignment="Center" />
+
+          <!-- Compact Inline Micro-Controls -->
+          <StackPanel x:Name="InlineControls"
+                      Grid.Column="1"
+                      Orientation="Horizontal"
+                      VerticalAlignment="Center"
+                      Margin="10,0,0,0">
+            <!-- Subtle pinned dot indicator (visible only when pinned) -->
+            <Border x:Name="PinnedDot"
+                    Width="6"
+                    Height="6"
+                    CornerRadius="3"
+                    Background="#0067C0"
+                    VerticalAlignment="Center"
+                    Margin="0,0,6,0"
+                    Visibility="Collapsed"
+                    ToolTip="{DynamicResource Bubble_Pinned}" />
+
+            <!-- Scheme C: Minimal Circular Wave Button (replaces old speaker glyph) -->
+            <Border x:Name="SpeakButton"
+                    Width="24"
+                    Height="24"
+                    CornerRadius="12"
+                    Background="#16808080"
+                    Cursor="Hand"
+                    Visibility="Collapsed"
+                    MouseLeftButtonDown="OnSpeakButtonMouseDown">
+              <Border.ToolTip>
+                <ToolTip Background="Transparent"
+                         BorderThickness="0"
+                         Padding="0"
+                         HasDropShadow="False">
+                  <Border Background="#99333333"
+                          CornerRadius="6"
+                          Padding="8,5">
+                    <TextBlock x:Name="SpeakTooltipText"
+                               Foreground="White"
+                               FontSize="12" />
+                  </Border>
+                </ToolTip>
+              </Border.ToolTip>
+              <Grid>
+                <!-- Idle 3-bar minimal sound wave -->
+                <StackPanel x:Name="SpeakIdleIcon"
+                            Orientation="Horizontal"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center">
+                  <Border x:Name="IdleWave1" Width="1.8" Height="5" CornerRadius="0.9" Background="#666666" Margin="0,0,1.8,0" VerticalAlignment="Center" />
+                  <Border x:Name="IdleWave2" Width="1.8" Height="9.5" CornerRadius="0.9" Background="#666666" Margin="0,0,1.8,0" VerticalAlignment="Center" />
+                  <Border x:Name="IdleWave3" Width="1.8" Height="6.5" CornerRadius="0.9" Background="#666666" VerticalAlignment="Center" />
+                </StackPanel>
+
+                <!-- Active Stop square inside obsidian circle -->
+                <Border x:Name="SpeakStopIcon"
+                        Width="7"
+                        Height="7"
+                        CornerRadius="1.5"
+                        Background="#FB7185"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Visibility="Collapsed" />
+              </Grid>
             </Border>
-          </ToolTip>
-        </Border.ToolTip>
-        <TextBlock x:Name="SpeakIcon"
-                   FontFamily="Segoe MDL2 Assets"
-                   FontSize="14"
-                   Foreground="#8A8A8A"
-                   Text="&#xE767;" />
+          </StackPanel>
+        </Grid>
       </Border>
-      <Border x:Name="CopyStatusBadge"
-              Background="#99333333"
-              CornerRadius="4"
-              Padding="8,5"
-              HorizontalAlignment="Left"
-              VerticalAlignment="Bottom"
-              Margin="0,0,0,-34"
-              Visibility="Collapsed">
-        <TextBlock x:Name="CopyStatusText"
-                   Text="{DynamicResource Bubble_CopyStatus}"
-                   Foreground="White"
-                   FontSize="12" />
+
+      <!-- Scheme C: Morphing Bottom Dynamic Island Strip -->
+      <Border x:Name="DynamicStrip"
+              Grid.Row="1"
+              Height="0"
+              Opacity="0"
+              CornerRadius="0,0,9,9"
+              ClipToBounds="True"
+              MouseLeftButtonDown="OnDynamicStripMouseDown">
+        <Border.Background>
+          <SolidColorBrush x:Name="DynamicStripBrush" Color="#141416" />
+        </Border.Background>
+
+        <Grid Height="30">
+          <!-- Subtle Shimmer Sweep (for Loading & Speaking) -->
+          <Border x:Name="StripShimmer"
+                  Width="110"
+                  HorizontalAlignment="Left"
+                  IsHitTestVisible="False"
+                  Visibility="Collapsed">
+            <Border.Background>
+              <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                <GradientStop Color="#0038BDF8" Offset="0" />
+                <GradientStop Color="#3838BDF8" Offset="0.5" />
+                <GradientStop Color="#0038BDF8" Offset="1" />
+              </LinearGradientBrush>
+            </Border.Background>
+            <Border.RenderTransform>
+              <TranslateTransform x:Name="ShimmerTranslate" X="-120" />
+            </Border.RenderTransform>
+          </Border>
+
+          <!-- 1. Loading / Translating State -->
+          <Grid x:Name="StripLoadingContent" Margin="11,0" Visibility="Collapsed">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <Ellipse x:Name="LoadingPulseDot"
+                       Width="6"
+                       Height="6"
+                       Fill="#38BDF8"
+                       Margin="0,0,7,0"
+                       VerticalAlignment="Center" />
+              <TextBlock x:Name="LoadingStatusText"
+                         Text="{DynamicResource Bubble_Translating}"
+                         Foreground="#F3F4F6"
+                         FontSize="11.5"
+                         FontWeight="Medium"
+                         VerticalAlignment="Center" />
+            </StackPanel>
+          </Grid>
+
+          <!-- 2. Speaking State (with optional overlapping Copy confirmation) -->
+          <Grid x:Name="StripSpeakingContent" Margin="11,0" Visibility="Collapsed" Cursor="Hand">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+              <!-- Apple Dynamic Island 5-bar colorful EQ spectrum -->
+              <StackPanel Orientation="Horizontal" Height="14" VerticalAlignment="Center" Margin="0,0,7,0">
+                <Border Width="2.4" Height="11" CornerRadius="1.2" Background="#38BDF8" Margin="0,0,2,0" RenderTransformOrigin="0.5,0.5">
+                  <Border.RenderTransform>
+                    <ScaleTransform x:Name="EqScale1" ScaleY="0.4" />
+                  </Border.RenderTransform>
+                </Border>
+                <Border Width="2.4" Height="13" CornerRadius="1.2" Background="#818CF8" Margin="0,0,2,0" RenderTransformOrigin="0.5,0.5">
+                  <Border.RenderTransform>
+                    <ScaleTransform x:Name="EqScale2" ScaleY="0.85" />
+                  </Border.RenderTransform>
+                </Border>
+                <Border Width="2.4" Height="12" CornerRadius="1.2" Background="#C084FC" Margin="0,0,2,0" RenderTransformOrigin="0.5,0.5">
+                  <Border.RenderTransform>
+                    <ScaleTransform x:Name="EqScale3" ScaleY="0.5" />
+                  </Border.RenderTransform>
+                </Border>
+                <Border Width="2.4" Height="13" CornerRadius="1.2" Background="#FB7185" Margin="0,0,2,0" RenderTransformOrigin="0.5,0.5">
+                  <Border.RenderTransform>
+                    <ScaleTransform x:Name="EqScale4" ScaleY="0.9" />
+                  </Border.RenderTransform>
+                </Border>
+                <Border Width="2.4" Height="10" CornerRadius="1.2" Background="#FBBF24" RenderTransformOrigin="0.5,0.5">
+                  <Border.RenderTransform>
+                    <ScaleTransform x:Name="EqScale5" ScaleY="0.45" />
+                  </Border.RenderTransform>
+                </Border>
+              </StackPanel>
+              <TextBlock x:Name="SpeakingStatusText"
+                         Text="{DynamicResource Bubble_Speaking}"
+                         Foreground="#F9FAFB"
+                         FontSize="11.5"
+                         FontWeight="Medium"
+                         VerticalAlignment="Center" />
+            </StackPanel>
+
+            <TextBlock x:Name="SpeakingStopHint"
+                       Grid.Column="1"
+                       Text="{DynamicResource Bubble_ClickToStop}"
+                       Foreground="#9CA3AF"
+                       FontSize="11"
+                       Margin="10,0,0,0"
+                       VerticalAlignment="Center" />
+
+            <StackPanel x:Name="SpeakingCopiedBadge"
+                        Grid.Column="1"
+                        Orientation="Horizontal"
+                        Margin="10,0,0,0"
+                        VerticalAlignment="Center"
+                        Visibility="Collapsed">
+              <Path Data="M 1.5,5.5 L 4.2,8.2 L 9.5,2.5"
+                    Stroke="#6EE7B7"
+                    StrokeThickness="1.8"
+                    StrokeStartLineCap="Round"
+                    StrokeEndLineCap="Round"
+                    StrokeLineJoin="Round"
+                    Width="11"
+                    Height="10"
+                    Margin="0,0,4,0"
+                    VerticalAlignment="Center" />
+              <TextBlock Text="{DynamicResource Bubble_CopyStatus}"
+                         Foreground="#6EE7B7"
+                         FontSize="11.5"
+                         FontWeight="SemiBold"
+                         VerticalAlignment="Center" />
+            </StackPanel>
+          </Grid>
+
+          <!-- 3. Copied Success State -->
+          <Grid x:Name="CopyStatusBadge" Margin="11,0" Visibility="Collapsed">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <Path x:Name="CopiedCheckPath"
+                    Data="M 1.5,5.8 L 4.4,8.6 L 9.8,2.6"
+                    Stroke="White"
+                    StrokeThickness="2"
+                    StrokeStartLineCap="Round"
+                    StrokeEndLineCap="Round"
+                    StrokeLineJoin="Round"
+                    StrokeDashArray="20,20"
+                    StrokeDashOffset="0"
+                    Width="12"
+                    Height="11"
+                    Margin="0,0,6,0"
+                    VerticalAlignment="Center" />
+              <TextBlock x:Name="CopyStatusText"
+                         Text="{DynamicResource Bubble_CopiedClipboard}"
+                         Foreground="White"
+                         FontSize="11.5"
+                         FontWeight="SemiBold"
+                         VerticalAlignment="Center" />
+            </StackPanel>
+          </Grid>
+
+          <!-- 4. Transient Info Toast (Original/Translation toggle or Pin toggle) -->
+          <Grid x:Name="StripInfoContent" Margin="11,0" Visibility="Collapsed">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <TextBlock x:Name="StripInfoGlyph"
+                         FontFamily="Segoe MDL2 Assets"
+                         FontSize="11"
+                         Foreground="#93C5FD"
+                         Margin="0,0,6,0"
+                         VerticalAlignment="Center" />
+              <TextBlock x:Name="StripInfoText"
+                         Foreground="#F3F4F6"
+                         FontSize="11.5"
+                         FontWeight="Medium"
+                         VerticalAlignment="Center" />
+            </StackPanel>
+          </Grid>
+
+          <!-- 5. Hover Micro-Toolbar (Retranslate, Copy, Pin, Close-when-pinned) -->
+          <Grid x:Name="StripHoverActions" Margin="6,0" Visibility="Collapsed">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+              <Button x:Name="RetranslateButton"
+                      Style="{StaticResource StripActionButton}"
+                      Click="OnRetranslateClick"
+                      Visibility="Collapsed"
+                      Margin="0,0,2,0">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Text="&#xE8AB;"
+                             FontFamily="Segoe MDL2 Assets"
+                             FontSize="10.5"
+                             Margin="0,0,4,0"
+                             VerticalAlignment="Center" />
+                  <TextBlock x:Name="RetranslateLangText"
+                             Text="EN"
+                             FontSize="11"
+                             FontWeight="SemiBold"
+                             VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+
+              <Button x:Name="CopyButton"
+                      Style="{StaticResource StripActionButton}"
+                      Click="OnCopyButtonClick"
+                      ToolTip="{DynamicResource Bubble_CopyTooltip}"
+                      Margin="0,0,2,0">
+                <TextBlock Text="&#xE8C8;"
+                           FontFamily="Segoe MDL2 Assets"
+                           FontSize="11.5"
+                           VerticalAlignment="Center" />
+              </Button>
+
+              <Button x:Name="PinButton"
+                      Style="{StaticResource StripActionButton}"
+                      Click="OnPinButtonClick"
+                      ToolTip="{DynamicResource Bubble_PinTooltip}">
+                <TextBlock x:Name="PinGlyph"
+                           Text="&#xE718;"
+                           FontFamily="Segoe MDL2 Assets"
+                           FontSize="11.5"
+                           VerticalAlignment="Center" />
+              </Button>
+
+              <Button x:Name="ClosePinnedButton"
+                      Style="{StaticResource StripActionButton}"
+                      Click="OnClosePinnedClick"
+                      ToolTip="{DynamicResource Bubble_CloseTooltip}"
+                      Visibility="Collapsed"
+                      Margin="2,0,0,0">
+                <TextBlock Text="&#xE711;"
+                           FontFamily="Segoe MDL2 Assets"
+                           FontSize="10.5"
+                           VerticalAlignment="Center" />
+              </Button>
+            </StackPanel>
+          </Grid>
+        </Grid>
       </Border>
     </Grid>
   </Border>

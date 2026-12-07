@@ -7,6 +7,7 @@ using ScreenTranslator.Models;
 using Color = System.Windows.Media.Color;
 using ColorConverter = System.Windows.Media.ColorConverter;
 using Brush = System.Windows.Media.Brush;
+using WpfFontFamily = System.Windows.Media.FontFamily;
 
 namespace ScreenTranslator.Services;
 
@@ -68,6 +69,19 @@ public static class BubbleSkinService
     a.FontSize == b.FontSize && a.CornerRadius == b.CornerRadius &&
     a.Padding == b.Padding && a.MaxWidthRatio == b.MaxWidthRatio &&
     a.BackgroundImageBase64 == b.BackgroundImageBase64 && a.BackgroundImageOpacity == b.BackgroundImageOpacity;
+
+  public static WpfFontFamily CreateFontFamily(string? fontFamily)
+  {
+    var name = string.IsNullOrWhiteSpace(fontFamily) ? "Segoe UI" : fontFamily.Trim();
+    if (!name.Contains(',', StringComparison.Ordinal) &&
+        !name.Equals("Microsoft YaHei UI", StringComparison.OrdinalIgnoreCase) &&
+        !name.Equals("Microsoft YaHei", StringComparison.OrdinalIgnoreCase))
+    {
+      name = $"{name}, Microsoft YaHei UI";
+    }
+
+    return new WpfFontFamily(name);
+  }
 
   public static void ValidateSkin(BubbleSkin skin)
   {

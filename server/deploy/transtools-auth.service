@@ -1,0 +1,28 @@
+[Unit]
+Description=transtools activation and temporary credentials
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=transtools-auth
+Group=transtools-auth
+WorkingDirectory=/opt/transtools-auth/current
+Environment=TRANSTOOLS_CONFIG=/etc/transtools-auth/config.json
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/transtools-auth/venv/bin/python -m uvicorn auth_service.asgi:app --host 127.0.0.1 --port 8791 --workers 1 --no-access-log --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=on-failure
+RestartSec=5
+UMask=0077
+StateDirectory=transtools-auth
+StateDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/transtools-auth
+MemoryMax=160M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

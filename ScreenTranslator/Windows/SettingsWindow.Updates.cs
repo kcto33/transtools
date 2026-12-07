@@ -38,7 +38,7 @@ public partial class SettingsWindow
 
   internal void ShowUpdates()
   {
-    SettingsTabs.SelectedIndex = 0;
+    SettingsTabs.SelectedItem = UpdatesTab;
     UpdateCard.BringIntoView();
   }
 
@@ -70,7 +70,6 @@ public partial class SettingsWindow
       : WpfBrushes.Firebrick;
     CheckUpdatesButton.IsEnabled = _updates is not null && !status.IsBusy && status.Phase != AppUpdatePhase.Ready;
     UpdateActionButton.IsEnabled = _updates is not null && !status.IsBusy && status.Release is not null;
-    UpdateActionButton.Opacity = UpdateActionButton.IsEnabled ? 1 : 0.45;
     UpdateActionButton.Content = LocalizationService.S(status.Phase == AppUpdatePhase.Ready
       ? "Update_RestartInstall" : "Update_DownloadInstall");
     UpdateProgressBar.Visibility = status.Phase == AppUpdatePhase.Downloading ? Visibility.Visible : Visibility.Collapsed;
