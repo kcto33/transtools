@@ -27,6 +27,7 @@ public partial class SettingsWindow : Window
   private readonly Func<string, string?>? _applyFloatingNoteHotkey;
   private readonly Func<string, string?>? _applyLookupHotkey;
   private readonly Func<string, string?>? _applyLookupVoiceHotkey;
+  private readonly LookupLatencyTracker _lookupLatency;
   private readonly Action<int>? _updateClipboardHistoryMaxItems;
   private readonly Action? _suspendHotkeys;
   private readonly Action? _resumeHotkeys;
@@ -100,6 +101,24 @@ public partial class SettingsWindow : Window
     Action? resumeHotkeys = null,
     Func<string, string?>? applyLookupHotkey = null,
     Func<string, string?>? applyLookupVoiceHotkey = null)
+    : this(
+      settings, applyHotkey, applyPasteHistoryHotkey, applyScreenshotHotkey, applyFloatingNoteHotkey,
+      updateClipboardHistoryMaxItems, suspendHotkeys, resumeHotkeys, applyLookupHotkey, applyLookupVoiceHotkey, null)
+  {
+  }
+
+  internal SettingsWindow(
+    SettingsService settings,
+    Func<string, string?>? applyHotkey,
+    Func<string, string?>? applyPasteHistoryHotkey,
+    Func<string, string?>? applyScreenshotHotkey,
+    Func<string, string?>? applyFloatingNoteHotkey,
+    Action<int>? updateClipboardHistoryMaxItems,
+    Action? suspendHotkeys,
+    Action? resumeHotkeys,
+    Func<string, string?>? applyLookupHotkey,
+    Func<string, string?>? applyLookupVoiceHotkey,
+    LookupLatencyTracker? lookupLatency)
   {
     InitializeComponent();
     TrySetWindowIcon();
@@ -110,6 +129,7 @@ public partial class SettingsWindow : Window
     _applyFloatingNoteHotkey = applyFloatingNoteHotkey;
     _applyLookupHotkey = applyLookupHotkey;
     _applyLookupVoiceHotkey = applyLookupVoiceHotkey;
+    _lookupLatency = lookupLatency ?? LookupLatencyTracker.ForSettingsPath(settings.SettingsPath);
     _updateClipboardHistoryMaxItems = updateClipboardHistoryMaxItems;
     _suspendHotkeys = suspendHotkeys;
     _resumeHotkeys = resumeHotkeys;
@@ -502,6 +522,21 @@ public partial class SettingsWindow : Window
     // Screenshot save path browse button
     BrowseSavePathButton.Click += (_, _) => BrowseSavePath();
     BrowseNotePathButton.Click += (_, _) => BrowseNotePath();
+
+    LookupResetCurrencyButton.Click += (_, _) =>
+    {
+      var lookup = _settings.Settings.Lookup;
+      lookup.PreferredCurrency = LookupSettings.DefaultCurrency;
+      lookup.PendingCurrency = null;
+      lookup.PendingCurrencyCount = 0;
+      _settings.Save();
+      RefreshLookupInsights();
+    };
+    LookupClearMetricsButton.Click += (_, _) =>
+    {
+      _lookupLatency.Clear();
+      RefreshLookupInsights();
+    };
   }
 
   private void BrowseSavePath()
@@ -836,6 +871,53 @@ public partial class SettingsWindow : Window
     LookupFontSize.Value = lookup.FontSize;
     LookupPadding.Value = lookup.Padding;
     LookupWidth.Value = lookup.MaxWidth;
+    RefreshLookupInsights();
+  }
+
+  private void RefreshLookupInsights()
+  {
+    var lookup = _settings.Settings.Lookup;
+    var chinese = LocalizationService.Instance.CurrentLanguage == "zh-CN";
+    var preferred = LookupCurrency.IsCode(lookup.PreferredCurrency)
+      ? lookup.PreferredCurrency
+      : LookupSettings.DefaultCurrency;
+    var preferredName = LookupCurrency.GetName(preferred, chinese);
+    LookupPreferredCurrencyText.Text = $"{preferred} ({preferredName})";
+
+    var summaries = _lookupLatency.GetSummaries();
+    if (summaries.All(s => s.Count == 0))
+    {
+      LookupLatencyStatsText.Text = LocalizationService.GetString(
+        "Lookup_Config_LatencyEmpty",
+        "尚无查询记录。使用万物查询后将按输入方式统计首句耗时与 2 秒达标率。");
+      return;
+    }
+
+    var lines = new List<string>(summaries.Count);
+    foreach (var s in summaries)
+    {
+      var labelKey = s.Kind switch
+      {
+        LookupInputKind.SelectedText => "Lookup_Latency_SelectedText",
+        LookupInputKind.SingleScreenshot => "Lookup_Latency_SingleScreenshot",
+        _ => "Lookup_Latency_MultiRegion",
+      };
+      var label = LocalizationService.GetString(labelKey, s.Kind.ToString());
+      if (s.Count == 0)
+      {
+        var noData = LocalizationService.GetString("Lookup_Latency_NoSamples", "暂无样本");
+        lines.Add($"{label}：{noData}");
+      }
+      else
+      {
+        var fmt = LocalizationService.GetString(
+          "Lookup_Latency_RowFormat",
+          "{0}：{1} 次 | 均值 {2:F0} ms | 最近 {3} ms | ≤2s 达标 {4:F1}%");
+        lines.Add(string.Format(fmt, label, s.Count, s.AverageMs, s.LastMs, s.PassRatePercent));
+      }
+    }
+
+    LookupLatencyStatsText.Text = string.Join(Environment.NewLine, lines);
   }
 
   private static void ShowSettingsWarning(string message) =>

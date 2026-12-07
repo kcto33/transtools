@@ -22,6 +22,7 @@ public partial class App : System.Windows.Application
   private Services.PasteHistoryController? _pasteHistory;
   private Services.ScreenshotController? _screenshotController;
   private Services.FloatingNoteController? _floatingNotes;
+  private LookupLatencyTracker? _lookupLatency;
   private LookupController? _lookup;
 
   static App()
@@ -47,14 +48,16 @@ public partial class App : System.Windows.Application
     _screenshotController = new Services.ScreenshotController(_settings.Settings);
     _floatingNotes = new Services.FloatingNoteController(_settings);
 
+    _lookupLatency = LookupLatencyTracker.ForSettingsPath(_settings.SettingsPath);
     _flow = new Services.SelectionFlowController(
       _settings, _clipboardHistory, ApplyHotkey, ApplyPasteHistoryHotkey, ApplyScreenshotHotkey, ApplyFloatingNoteHotkey,
       UpdateClipboardHistoryMaxItems, SuspendHotkeys, ResumeHotkeys,
       hotkey => ApplyHotkey(hotkey, LookupHotkeyId),
-      hotkey => ApplyHotkey(hotkey, LookupVoiceHotkeyId));
+      hotkey => ApplyHotkey(hotkey, LookupVoiceHotkeyId),
+      _lookupLatency);
 
     _tray = new Services.TrayService(_settings);
-    _lookup = new LookupController(_settings, _clipboardHistory, _screenshotController, _tray.ShowStatus);
+    _lookup = new LookupController(_settings, _clipboardHistory, _screenshotController, _tray.ShowStatus, _lookupLatency);
     _tray.StartSelectionRequested += async (_, _) => await _flow.StartSelectionOrTranslateSelectedTextAsync();
     _tray.StartLookupRequested += async (_, _) => await _lookup.StartAsync(preferText: false);
     _tray.ShowPasteHistoryRequested += (_, _) => _pasteHistory.ShowOrClose();

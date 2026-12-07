@@ -461,6 +461,32 @@
                         AutoToolTipPlacement="TopLeft" Margin="0,4,0,0" />
               </StackPanel>
             </Border>
+
+            <Border Style="{StaticResource CardBorder}">
+              <StackPanel>
+                <TextBlock Style="{StaticResource SectionHeader}" Text="{DynamicResource Lookup_Config_Insights}" />
+                <Grid Margin="0,0,0,10">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="120" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Style="{StaticResource FieldLabel}" Text="{DynamicResource Lookup_Config_PreferredCurrency}" />
+                  <TextBlock Grid.Column="1" x:Name="LookupPreferredCurrencyText" VerticalAlignment="Center" FontSize="13" />
+                  <Button Grid.Column="2" x:Name="LookupResetCurrencyButton" Content="{DynamicResource Btn_Reset}" Style="{StaticResource SecondaryButton}" />
+                </Grid>
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="120" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Style="{StaticResource FieldLabel}" VerticalAlignment="Top" Text="{DynamicResource Lookup_Config_LatencyStats}" />
+                  <TextBlock Grid.Column="1" x:Name="LookupLatencyStatsText" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" />
+                  <Button Grid.Column="2" x:Name="LookupClearMetricsButton" Content="{DynamicResource Btn_Clear}" Style="{StaticResource SecondaryButton}" VerticalAlignment="Top" Margin="8,0,0,0" />
+                </Grid>
+              </StackPanel>
+            </Border>
           </StackPanel>
         </ScrollViewer>
       </TabItem>

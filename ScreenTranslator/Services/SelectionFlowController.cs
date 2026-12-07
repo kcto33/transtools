@@ -23,6 +23,7 @@ public sealed class SelectionFlowController
   private readonly Action? _resumeHotkeys;
   private readonly Func<string, string?>? _applyLookupHotkey;
   private readonly Func<string, string?>? _applyLookupVoiceHotkey;
+  private readonly LookupLatencyTracker? _lookupLatency;
 
   private OverlayWindow? _overlay;
   private BubbleWindow? _bubble;
@@ -43,6 +44,25 @@ public sealed class SelectionFlowController
     Func<string, string?>? applyLookupHotkey = null,
     Func<string, string?>? applyLookupVoiceHotkey = null)
     : this(
+      settings, clipboardHistory, applyHotkey, applyPasteHistoryHotkey, applyScreenshotHotkey, applyFloatingNoteHotkey,
+      updateClipboardHistoryMaxItems, suspendHotkeys, resumeHotkeys, applyLookupHotkey, applyLookupVoiceHotkey, null)
+  {
+  }
+
+  internal SelectionFlowController(
+    SettingsService settings,
+    ClipboardHistoryService? clipboardHistory,
+    Func<string, string?>? applyHotkey,
+    Func<string, string?>? applyPasteHistoryHotkey,
+    Func<string, string?>? applyScreenshotHotkey,
+    Func<string, string?>? applyFloatingNoteHotkey,
+    Action<int>? updateClipboardHistoryMaxItems,
+    Action? suspendHotkeys,
+    Action? resumeHotkeys,
+    Func<string, string?>? applyLookupHotkey,
+    Func<string, string?>? applyLookupVoiceHotkey,
+    LookupLatencyTracker? lookupLatency)
+    : this(
       settings,
       new TranslationService(settings),
       new OcrService(),
@@ -57,6 +77,7 @@ public sealed class SelectionFlowController
   {
     _applyLookupHotkey = applyLookupHotkey;
     _applyLookupVoiceHotkey = applyLookupVoiceHotkey;
+    _lookupLatency = lookupLatency;
   }
 
   internal SelectionFlowController(
@@ -200,7 +221,8 @@ public sealed class SelectionFlowController
         {
           _settingsWindow = new SettingsWindow(
             _settings, _applyHotkey, _applyPasteHistoryHotkey, _applyScreenshotHotkey, _applyFloatingNoteHotkey,
-            _updateClipboardHistoryMaxItems, _suspendHotkeys, _resumeHotkeys, _applyLookupHotkey, _applyLookupVoiceHotkey);
+            _updateClipboardHistoryMaxItems, _suspendHotkeys, _resumeHotkeys, _applyLookupHotkey, _applyLookupVoiceHotkey,
+            _lookupLatency);
           _settingsWindow.Closed += (_, _) => _settingsWindow = null;
           _settingsWindow.Show();
         }

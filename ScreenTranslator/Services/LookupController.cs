@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Windows.Media.Imaging;
@@ -10,12 +11,18 @@ namespace ScreenTranslator.Services;
 
 internal sealed class LookupController : IDisposable
 {
-  private sealed record LookupCapture(LookupInput[] Inputs, Rectangle Anchor);
+  private sealed record LookupCapture(
+    LookupInput[] Inputs,
+    Rectangle Anchor,
+    LookupInputKind InputKind,
+    long StartedTimestamp);
 
   private sealed record LookupRequest(
     Func<Action<string>, CancellationToken, Task<LookupAnswer?>> Send,
     Action<LookupAnswer> Accept,
-    Func<LookupRequest?>? CreateRetry = null);
+    Func<LookupRequest?>? CreateRetry = null,
+    LookupInputKind? MetricKind = null,
+    long StartedTimestamp = 0);
 
   private sealed class SelectionDraft(IReadOnlyList<LookupInput> inputs, Rectangle anchor)
   {
@@ -47,14 +54,17 @@ internal sealed class LookupController : IDisposable
   private readonly LookupQueryService _queries;
   private readonly Func<Task<bool>, Action, Action, CancellationToken, Task<byte[]?>> _recordVoice;
   private readonly Func<LookupBubbleWindow> _createBubble;
+  private readonly LookupLatencyTracker? _latencyTracker;
   private readonly CancellationTokenSource _shutdown = new();
   private Session? _session;
   private bool _selecting;
 
   internal LookupController(
-    SettingsService settings, ClipboardHistoryService clipboard, ScreenshotController screenshots, Action<string> showStatus)
+    SettingsService settings, ClipboardHistoryService clipboard, ScreenshotController screenshots, Action<string> showStatus,
+    LookupLatencyTracker? latencyTracker = null)
     : this(settings, new SelectedTextCaptureService(clipboard).TryCaptureAsync, screenshots.SelectLookupRegionsAsync,
-      showStatus, new LookupQueryService(), LookupMicrophone.RecordAsync)
+      showStatus, new LookupQueryService(exchangeRateCachePath: LookupExchangeRates.GetDefaultCachePath(settings.SettingsPath)),
+      LookupMicrophone.RecordAsync, latencyTracker: latencyTracker ?? LookupLatencyTracker.ForSettingsPath(settings.SettingsPath))
   {
   }
 
@@ -62,7 +72,8 @@ internal sealed class LookupController : IDisposable
     SettingsService settings, Func<CancellationToken, Task<string?>> captureText,
     Func<CancellationToken, Task<IReadOnlyList<LookupScreenshot>>> captureRegions, Action<string> showStatus,
     LookupQueryService queries, Func<Task<bool>, Action, Action, CancellationToken, Task<byte[]?>> recordVoice,
-    Func<LookupBubbleWindow>? createBubble = null)
+    Func<LookupBubbleWindow>? createBubble = null,
+    LookupLatencyTracker? latencyTracker = null)
   {
     _settings = settings;
     _captureText = captureText;
@@ -71,6 +82,7 @@ internal sealed class LookupController : IDisposable
     _queries = queries;
     _recordVoice = recordVoice;
     _createBubble = createBubble ?? (() => new LookupBubbleWindow(_settings.Settings.Lookup, _settings.Settings.Bubble));
+    _latencyTracker = latencyTracker;
   }
 
   internal async Task StartAsync(bool preferText = true)
@@ -100,7 +112,7 @@ internal sealed class LookupController : IDisposable
     popup.RetryRequested += async (_, _) => await RetryQueryAsync(session);
     popup.VoiceHoldStarted += async release => await StartVoiceAsync(session, _ => release, replaceQuestion: false);
     popup.VoiceRetryHoldStarted += async release => await StartVoiceAsync(session, _ => release, replaceQuestion: true);
-    var query = SubmitAsync(session, null);
+    var query = SubmitAsync(session, null, selection.InputKind, selection.StartedTimestamp);
     popup.ShowAt(selection.Anchor);
     await query;
   }
@@ -285,7 +297,11 @@ internal sealed class LookupController : IDisposable
     session.Anchor = draft.Anchor;
     session.Draft = null;
     session.Bubble.SetSupplementMode(null);
-    var query = SubmitAsync(session, session.LastQuestion);
+    var submittedAt = Stopwatch.GetTimestamp();
+    var kind = session.Inputs.Count > 1
+      ? LookupInputKind.MultiRegion
+      : session.Inputs.Any(i => i.Image is not null) ? LookupInputKind.SingleScreenshot : LookupInputKind.SelectedText;
+    var query = SubmitAsync(session, session.LastQuestion, kind, submittedAt);
     session.Bubble.ShowAt(session.Anchor);
     await query;
   }
@@ -331,6 +347,7 @@ internal sealed class LookupController : IDisposable
       existing?.Bubble.SetSelecting(true);
       if (preferText)
       {
+        var textHotkeyPressedAt = Stopwatch.GetTimestamp();
         // A still-held Alt, Shift, or Win would turn the simulated Ctrl+C into another shortcut.
         var deadline = Environment.TickCount64 + 220;
         while (HotkeyService.HasCopyInterferingModifiers() && Environment.TickCount64 < deadline)
@@ -341,7 +358,7 @@ internal sealed class LookupController : IDisposable
           var text = await _captureText(ct);
           var selected = existing?.Draft?.Inputs ?? existing?.Inputs;
           if (!string.IsNullOrWhiteSpace(text) && selected?.Any(input => input.Text == text) != true)
-            return new LookupCapture([new LookupInput(text)], GetCursorAnchor());
+            return new LookupCapture([new LookupInput(text)], GetCursorAnchor(), LookupInputKind.SelectedText, textHotkeyPressedAt);
         }
       }
 
@@ -350,8 +367,11 @@ internal sealed class LookupController : IDisposable
       if (regions.Count == 0)
         return null;
 
+      // Timing for screenshot/multi-region starts right when the user finishes selecting and submits.
+      var selectionSubmittedAt = Stopwatch.GetTimestamp();
       var inputs = await Task.Run(() => regions.Select(region => EncodeImage(region.Image, ct)).ToArray(), ct);
-      return new LookupCapture(inputs, regions[^1].Bounds);
+      var kind = regions.Count > 1 ? LookupInputKind.MultiRegion : LookupInputKind.SingleScreenshot;
+      return new LookupCapture(inputs, regions[^1].Bounds, kind, selectionSubmittedAt);
     }
     catch (OperationCanceledException) when (ct.IsCancellationRequested)
     {
@@ -370,21 +390,25 @@ internal sealed class LookupController : IDisposable
     }
   }
 
-  private Task SubmitAsync(Session session, string? question)
+  private Task SubmitAsync(Session session, string? question, LookupInputKind? metricKind = null, long startedTimestamp = 0)
   {
     var settings = _settings.Settings.Lookup;
     var target = (question is null ? null : LookupCurrency.GetExplicitTarget(question)) ?? PreferredCurrency(settings);
     var chinese = LocalizationService.Instance.CurrentLanguage == "zh-CN";
     var inputs = session.Inputs.ToArray();
     var turns = GetVoiceContext(session.Turns, question is null ? null : session.SummaryBeforeVoice);
-    return RunQueryAsync(session, CreateTextRequest(session, settings, inputs, turns, question, target, chinese));
+    return RunQueryAsync(session, CreateTextRequest(session, settings, inputs, turns, question, target, chinese,
+      metricKind: metricKind, startedTimestamp: startedTimestamp));
   }
 
   private LookupRequest CreateTextRequest(Session session, LookupSettings settings, LookupInput[] inputs, LookupTurn[] turns,
-    string? question, string target, bool chinese, bool learnPreference = false, bool forceSearch = false) =>
+    string? question, string target, bool chinese, bool learnPreference = false, bool forceSearch = false,
+    LookupInputKind? metricKind = null, long startedTimestamp = 0) =>
     new(async (showSummary, ct) =>
         await _queries.QueryAsync(settings, inputs, turns, question, target, chinese, showSummary, forceSearch, ct).ConfigureAwait(false),
-      result => AcceptVoiceAnswer(session, settings, question, result, learnPreference));
+      result => AcceptVoiceAnswer(session, settings, question, result, learnPreference),
+      MetricKind: metricKind,
+      StartedTimestamp: startedTimestamp);
 
   private void AcceptVoiceAnswer(Session session, LookupSettings settings, string? question, LookupAnswer result, bool learnPreference)
   {
@@ -423,6 +447,8 @@ internal sealed class LookupController : IDisposable
     session.Request = request;
     session.FailedRequest = null;
     var ct = request.Token;
+    var metricStart = lookup.StartedTimestamp > 0 ? lookup.StartedTimestamp : Stopwatch.GetTimestamp();
+    long firstConclusionMs = -1;
     session.Bubble.SetRetryAvailable(false);
     session.Bubble.SetQueryRunning(true);
 
@@ -431,6 +457,14 @@ internal sealed class LookupController : IDisposable
       var result = await Task.Run(() => lookup.Send(ShowSummary, ct), ct);
       if (result is null || ct.IsCancellationRequested || !ReferenceEquals(session, _session))
         return;
+
+      if (lookup.MetricKind is { } metricKind && _latencyTracker is not null &&
+          LookupLatencyTracker.IsMeaningfulConclusion(result.Summary, isFinal: true))
+      {
+        var totalMs = (long)Stopwatch.GetElapsedTime(metricStart).TotalMilliseconds;
+        var recordedFirst = Interlocked.Read(ref firstConclusionMs);
+        _latencyTracker.Record(metricKind, recordedFirst >= 0 ? recordedFirst : totalMs, totalMs);
+      }
 
       session.Bubble.SetAnswer(result);
       session.LastSummary = result.Summary;
@@ -460,6 +494,14 @@ internal sealed class LookupController : IDisposable
 
     void ShowSummary(string summary)
     {
+      if (lookup.MetricKind is not null &&
+          Interlocked.Read(ref firstConclusionMs) < 0 &&
+          LookupLatencyTracker.IsMeaningfulConclusion(summary, isFinal: false))
+      {
+        var elapsed = (long)Stopwatch.GetElapsedTime(metricStart).TotalMilliseconds;
+        Interlocked.CompareExchange(ref firstConclusionMs, elapsed, -1);
+      }
+
       _ = session.Bubble.Dispatcher.InvokeAsync(() =>
       {
         if (!ct.IsCancellationRequested && ReferenceEquals(session.Request, request) && ReferenceEquals(session, _session))

@@ -22,10 +22,11 @@ internal sealed class LookupQueryService
 
   internal LookupQueryService(
     HttpClient? client = null,
-    Func<byte[], CancellationToken, Task<LookupMenuPrice?>>? readMenuPrice = null)
+    Func<byte[], CancellationToken, Task<LookupMenuPrice?>>? readMenuPrice = null,
+    string? exchangeRateCachePath = null)
   {
     _qwen = new QwenLookupClient(client ?? SharedClient);
-    _rates = new LookupExchangeRates(client ?? SharedClient);
+    _rates = new LookupExchangeRates(client ?? SharedClient, exchangeRateCachePath);
     _readMenuPrice = readMenuPrice ?? LookupMenuPrice.ReadAsync;
   }
 

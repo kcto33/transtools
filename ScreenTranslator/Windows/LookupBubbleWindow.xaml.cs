@@ -73,7 +73,14 @@ public sealed partial class LookupBubbleWindow : Window
     _configuredWidth = Clamp(settings.MaxWidth, 200, 640, 350);
     Chrome.Padding = new Thickness(Clamp(settings.Padding, 4, 24, 10));
     Chrome.CornerRadius = new CornerRadius(Clamp(appearance.CornerRadius, 0, 24, 8));
-    Chrome.Background = ToBrush(appearance.BackgroundColor, Chrome.Background);
+    try
+    {
+      Chrome.Background = BubbleSkinService.CreateBackground(appearance);
+    }
+    catch
+    {
+      Chrome.Background = ToBrush(appearance.BackgroundColor, Chrome.Background);
+    }
     Chrome.BorderBrush = ToBrush(appearance.BorderColor, Chrome.BorderBrush);
     Chrome.SetValue(WpfTextElement.ForegroundProperty, ToBrush(appearance.TextColor, Summary.Foreground));
     if (!string.IsNullOrWhiteSpace(appearance.FontFamily))

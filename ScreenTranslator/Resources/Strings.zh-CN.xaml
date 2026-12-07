@@ -343,4 +343,14 @@ Paste history preview</sys:String>
   <sys:String x:Key="Msg_FloatingNoteHotkeyApplyFailed">应用悬浮便签快捷键失败：{0}</sys:String>
   <sys:String x:Key="Msg_AutoStartUpdateFailed">更新开机启动设置失败：{0}</sys:String>
 
+  <sys:String x:Key="Lookup_Config_Insights">偏好与两秒响应统计</sys:String>
+  <sys:String x:Key="Lookup_Config_PreferredCurrency">已学习默认货币</sys:String>
+  <sys:String x:Key="Lookup_Config_LatencyStats">两秒响应达标率</sys:String>
+  <sys:String x:Key="Lookup_Config_LatencyEmpty">尚无查询记录。使用万物查询后将按输入方式统计首句耗时与 2 秒达标率。</sys:String>
+  <sys:String x:Key="Lookup_Latency_SelectedText">划选文字</sys:String>
+  <sys:String x:Key="Lookup_Latency_SingleScreenshot">单张截图</sys:String>
+  <sys:String x:Key="Lookup_Latency_MultiRegion">多个选区</sys:String>
+  <sys:String x:Key="Lookup_Latency_NoSamples">暂无样本</sys:String>
+  <sys:String x:Key="Lookup_Latency_RowFormat">{0}：{1} 次 | 均值 {2:F0} ms | 最近 {3} ms | ≤2s 达标 {4:F1}%</sys:String>
+
 </ResourceDictionary>

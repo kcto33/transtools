@@ -343,4 +343,14 @@ Paste history preview</sys:String>
   <sys:String x:Key="Msg_FloatingNoteHotkeyApplyFailed">Failed to apply floating note hotkey: {0}</sys:String>
   <sys:String x:Key="Msg_AutoStartUpdateFailed">Failed to update startup setting: {0}</sys:String>
 
+  <sys:String x:Key="Lookup_Config_Insights">Preferences &amp; 2-Second Latency</sys:String>
+  <sys:String x:Key="Lookup_Config_PreferredCurrency">Learned Currency</sys:String>
+  <sys:String x:Key="Lookup_Config_LatencyStats">2-Second Pass Rate</sys:String>
+  <sys:String x:Key="Lookup_Config_LatencyEmpty">No query metrics yet. First-conclusion latency and &lt;= 2s pass rates by input mode will appear here.</sys:String>
+  <sys:String x:Key="Lookup_Latency_SelectedText">Selected Text</sys:String>
+  <sys:String x:Key="Lookup_Latency_SingleScreenshot">Single Screenshot</sys:String>
+  <sys:String x:Key="Lookup_Latency_MultiRegion">Multiple Regions</sys:String>
+  <sys:String x:Key="Lookup_Latency_NoSamples">No samples</sys:String>
+  <sys:String x:Key="Lookup_Latency_RowFormat">{0}: {1} runs | avg {2:F0} ms | last {3} ms | &lt;=2s {4:F1}%</sys:String>
+
 </ResourceDictionary>
