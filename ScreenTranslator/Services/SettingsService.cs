@@ -17,10 +17,20 @@ public sealed class SettingsService
   public AppSettings Settings { get; private set; } = new();
 
   public string SettingsPath { get; }
-  private string LegacySettingsPath { get; }
+  private string? LegacySettingsPath { get; }
 
-  public SettingsService()
+  public SettingsService() : this(null)
   {
+  }
+
+  internal SettingsService(string? settingsPath)
+  {
+    if (!string.IsNullOrWhiteSpace(settingsPath))
+    {
+      SettingsPath = Path.GetFullPath(settingsPath);
+      return;
+    }
+
     var appDataPath = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
     SettingsPath = Path.Combine(appDataPath, AppFolderName, "settings.json");
     LegacySettingsPath = Path.Combine(appDataPath, LegacyAppFolderName, "settings.json");
@@ -45,6 +55,8 @@ public sealed class SettingsService
       Settings.Providers ??= new();
       Settings.LongScreenshot ??= new();
       Settings.FloatingNotes ??= new();
+      Settings.Lookup ??= new();
+      ReserveLookupHotkeys();
     }
     catch
     {
@@ -92,9 +104,26 @@ public sealed class SettingsService
     if (File.Exists(SettingsPath))
       return SettingsPath;
 
-    if (File.Exists(LegacySettingsPath))
+    if (LegacySettingsPath is not null && File.Exists(LegacySettingsPath))
       return LegacySettingsPath;
 
     return null;
+  }
+
+  private void ReserveLookupHotkeys()
+  {
+    var used = new[] { Settings.Hotkey, Settings.PasteHistoryHotkey, Settings.ScreenshotHotkey, Settings.FloatingNoteHotkey };
+    Settings.Lookup.Hotkey = FindDefault(Settings.Lookup.Hotkey, LookupSettings.DefaultHotkey, "Q");
+    Settings.Lookup.VoiceHotkey = FindDefault(Settings.Lookup.VoiceHotkey, LookupSettings.DefaultVoiceHotkey, "M");
+
+    string FindDefault(string? configured, string defaultValue, string key)
+    {
+      var value = LookupSettings.GetHotkey(configured, defaultValue);
+      if (!HotkeyService.AreEquivalent(value, defaultValue) || !used.Any(h => HotkeyService.AreEquivalent(h, value)))
+        return value;
+
+      return new[] { $"Ctrl+Shift+{key}", $"Alt+Shift+{key}", $"Ctrl+Alt+Shift+{key}", $"Win+Alt+{key}" }
+        .First(candidate => !used.Any(h => HotkeyService.AreEquivalent(h, candidate)));
+    }
   }
 }

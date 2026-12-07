@@ -27,6 +27,16 @@ Bubble actions:
 
 Note: Selection is clamped to the monitor where you start the drag.
 
+## Lookup Anything
+
+1. Enter your Qwen API key under **Settings → Lookup Anything**, or set **DASHSCOPE_API_KEY**. Use the OpenAI-compatible endpoint for your own region or workspace. The default primary model is **qwen3.8-flash**. You can also set a fast vision model for quick text and screen lookups, such as **qwen3.8-omni-flash**. For speech transcription, use **qwen3-asr-flash** or **qwen3.8-omni-flash**.
+2. Highlight text and press **Ctrl+Alt+Q**. With no text selected, the same shortcut lets you drag around a part of the screen. The tray menu opens the screenshot selection directly.
+3. Hold **Shift** while dragging multiple regions on one screen. Release Shift or press Enter to submit them together. For selections across windows, choose **Add selection** in the result bubble, switch windows, then press the lookup shortcut to add text or a screenshot. Click the selection count to preview the current selections and remove individual items. **Submit** looks up the remaining selections together. **Cancel** returns to the previous result.
+4. Click the short answer to expand details and sources. To ask a follow-up, hold **Ctrl+Alt+M** or the bubble's microphone button while speaking, then release to send. The expanded details show the recognized question. Use **Hold to retry** to replace it using the same selections. Click outside the bubble or switch windows to dismiss it after collecting selections.
+5. If a lookup fails, click **Retry lookup** in the error bubble to reuse the same selections and question. If speech recognition failed, the retry uses the same recording.
+
+Change the shortcuts, font size, padding, and maximum width in Lookup Anything settings. A lookup keeps its selections and responses for the active session. After three consecutive requests for the same conversion currency, the app remembers it as your default.
+
 ## Paste History (Clipboard Picker)
 1) Press `Ctrl+Shift+V` or choose "Paste history" from the tray menu.
 2) A small picker appears near the cursor with recent text entries.

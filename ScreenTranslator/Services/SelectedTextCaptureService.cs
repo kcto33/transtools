@@ -10,6 +10,7 @@ namespace ScreenTranslator.Services;
 public sealed class SelectedTextCaptureService
 {
   private const int ClipboardRetryBudgetMs = 120;
+  private static readonly SemaphoreSlim ClipboardCaptureGate = new(1, 1);
 
   private readonly IPlatform _platform;
   private readonly Func<IDisposable?> _suppressClipboardHistory;
@@ -66,6 +67,20 @@ public sealed class SelectedTextCaptureService
   }
 
   public async Task<string?> TryCaptureAsync(CancellationToken ct)
+  {
+    ct.ThrowIfCancellationRequested();
+    await ClipboardCaptureGate.WaitAsync(ct);
+    try
+    {
+      return await TryCaptureBoundedAsync(ct);
+    }
+    finally
+    {
+      ClipboardCaptureGate.Release();
+    }
+  }
+
+  private async Task<string?> TryCaptureBoundedAsync(CancellationToken ct)
   {
     ct.ThrowIfCancellationRequested();
     using var budgetCts = CancellationTokenSource.CreateLinkedTokenSource(ct);

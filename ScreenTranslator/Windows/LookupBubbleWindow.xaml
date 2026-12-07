@@ -1,0 +1,159 @@
+<Window x:Class="ScreenTranslator.Windows.LookupBubbleWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="{DynamicResource Lookup_Title}"
+        AllowsTransparency="True"
+        Background="Transparent"
+        WindowStyle="None"
+        ResizeMode="NoResize"
+        SizeToContent="WidthAndHeight"
+        WindowStartupLocation="Manual"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        Focusable="False"
+        Topmost="True">
+  <Window.Resources>
+    <Style x:Key="LookupButton" TargetType="Button">
+      <Setter Property="Focusable" Value="False" />
+      <Setter Property="Padding" Value="5,2" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="ButtonSurface" Background="{TemplateBinding Background}" CornerRadius="4"
+                    Padding="{TemplateBinding Padding}">
+              <ContentPresenter VerticalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="ButtonSurface" Property="Background" Value="#21808080" />
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="ButtonSurface" Property="Opacity" Value="0.55" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+  <Border x:Name="Chrome" Background="#F7F7F5" BorderBrush="#22000000" BorderThickness="1"
+          CornerRadius="8" Padding="10" TextElement.Foreground="#111111" TextElement.FontFamily="Segoe UI">
+    <StackPanel>
+      <Button x:Name="SummaryButton" Style="{StaticResource LookupButton}" Padding="0"
+              AutomationProperties.Name="{DynamicResource Lookup_Expand}" Click="ToggleDetails_Click">
+        <DockPanel>
+          <TextBlock x:Name="Chevron" DockPanel.Dock="Right" Text="&#xE70D;" FontFamily="Segoe MDL2 Assets"
+                     FontSize="10" Opacity="0.7" VerticalAlignment="Center" Margin="8,0,2,0" Visibility="Collapsed" />
+          <TextBlock x:Name="Summary" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
+        </DockPanel>
+      </Button>
+      <ScrollViewer x:Name="DetailsPanel" VerticalScrollBarVisibility="Auto" MaxHeight="170"
+                    Visibility="Collapsed" Margin="0,6,0,0">
+        <StackPanel>
+          <StackPanel x:Name="VoiceTranscriptPanel" Visibility="Collapsed" Margin="0,0,0,5">
+            <DockPanel>
+              <Button x:Name="VoiceRetryButton" Style="{StaticResource LookupButton}" DockPanel.Dock="Right"
+                      Content="{DynamicResource Lookup_VoiceRetry}"
+                      PreviewMouseLeftButtonDown="Voice_PreviewMouseLeftButtonDown"
+                      PreviewMouseLeftButtonUp="Voice_PreviewMouseLeftButtonUp"
+                      LostMouseCapture="Voice_LostMouseCapture" />
+              <TextBlock Text="{DynamicResource Lookup_VoiceTranscript}" FontSize="11" Opacity="0.7"
+                         VerticalAlignment="Center" TextWrapping="Wrap" />
+            </DockPanel>
+            <TextBlock x:Name="VoiceTranscriptText" TextWrapping="Wrap" />
+          </StackPanel>
+          <TextBlock x:Name="DetailsText" TextWrapping="Wrap" Opacity="0.9" />
+          <ItemsControl x:Name="SourceList">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Button Style="{StaticResource LookupButton}" Click="OpenSource_Click"
+                        Tag="{Binding Url}" ToolTip="{Binding Url}" Padding="0,2" HorizontalAlignment="Stretch">
+                  <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" TextDecorations="Underline" Opacity="0.8" />
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </ScrollViewer>
+      <Button x:Name="PreviewSelectionsButton" Style="{StaticResource LookupButton}" HorizontalAlignment="Left"
+              Margin="0,5,0,0" Background="#10808080" Visibility="Collapsed" Click="ToggleSelectionPreview_Click">
+        <DockPanel>
+          <TextBlock x:Name="SelectionPreviewChevron" DockPanel.Dock="Right" Text="&#xE70D;"
+                     FontFamily="Segoe MDL2 Assets" FontSize="10" Opacity="0.7"
+                     VerticalAlignment="Center" Margin="8,0,0,0" />
+          <TextBlock x:Name="SupplementStatus" TextWrapping="Wrap" FontSize="11" />
+        </DockPanel>
+      </Button>
+      <ScrollViewer x:Name="SelectionPreviewPanel" VerticalScrollBarVisibility="Auto" MaxHeight="150"
+                    Visibility="Collapsed" Margin="0,5,0,0">
+        <StackPanel>
+          <TextBlock x:Name="EmptySelectionPreview" Text="{DynamicResource Lookup_NoSelectedContent}"
+                     TextWrapping="Wrap" FontSize="11" Opacity="0.7" Visibility="Collapsed" />
+          <ItemsControl x:Name="SelectionPreviewList">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border Background="#0C808080" CornerRadius="4" Margin="0,0,2,3" Padding="5">
+                  <DockPanel>
+                    <Button x:Name="RemoveLookupSelectionButton" Style="{StaticResource LookupButton}"
+                            DockPanel.Dock="Right" VerticalAlignment="Top" Margin="4,0,0,0"
+                            AutomationProperties.AutomationId="RemoveLookupSelectionButton"
+                            AutomationProperties.Name="{DynamicResource Lookup_RemoveSelection}"
+                            ToolTip="{DynamicResource Lookup_RemoveSelection}"
+                            Tag="{Binding Input}" Click="RemoveSelection_Click">
+                      <TextBlock Text="&#xE711;" FontFamily="Segoe MDL2 Assets" FontSize="11" />
+                    </Button>
+                    <StackPanel>
+                      <Image x:Name="SelectionThumbnail" Source="{Binding Thumbnail}" MaxWidth="200" MaxHeight="115"
+                             Stretch="Uniform" HorizontalAlignment="Left"
+                             AutomationProperties.Name="{DynamicResource Lookup_SelectedScreenshot}" />
+                      <TextBlock x:Name="SelectionPreviewText" Text="{Binding Text}" TextWrapping="Wrap" FontSize="12" />
+                    </StackPanel>
+                  </DockPanel>
+                </Border>
+                <DataTemplate.Triggers>
+                  <DataTrigger Binding="{Binding Thumbnail}" Value="{x:Null}">
+                    <Setter TargetName="SelectionThumbnail" Property="Visibility" Value="Collapsed" />
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding Text}" Value="{x:Null}">
+                    <Setter TargetName="SelectionPreviewText" Property="Visibility" Value="Collapsed" />
+                  </DataTrigger>
+                </DataTemplate.Triggers>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </ScrollViewer>
+      <DockPanel x:Name="Actions" Margin="0,5,0,0" Visibility="Collapsed">
+        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+          <Button x:Name="VoiceButton" Style="{StaticResource LookupButton}"
+                  PreviewMouseLeftButtonDown="Voice_PreviewMouseLeftButtonDown"
+                  PreviewMouseLeftButtonUp="Voice_PreviewMouseLeftButtonUp"
+                  LostMouseCapture="Voice_LostMouseCapture"
+                  ToolTip="{DynamicResource Lookup_VoiceStart}" AutomationProperties.Name="{DynamicResource Lookup_VoiceStart}">
+            <TextBlock x:Name="VoiceGlyph" Text="&#xE720;" FontFamily="Segoe MDL2 Assets" FontSize="13" />
+          </Button>
+          <Button Style="{StaticResource LookupButton}" Click="Close_Click"
+                  ToolTip="{DynamicResource Lookup_Close}" AutomationProperties.Name="{DynamicResource Lookup_Close}">
+            <TextBlock Text="&#xE711;" FontFamily="Segoe MDL2 Assets" FontSize="12" />
+          </Button>
+        </StackPanel>
+        <WrapPanel>
+          <Button x:Name="RetryLookupButton" Style="{StaticResource LookupButton}" Click="RetryLookup_Click"
+                  Content="{DynamicResource Lookup_Retry}" FontWeight="SemiBold" Visibility="Collapsed" />
+          <Button x:Name="AddSelectionButton" Style="{StaticResource LookupButton}"
+                  Click="AddSelection_Click" Content="{DynamicResource Lookup_AddSelection}" />
+          <Button x:Name="SubmitSelectionsButton" Style="{StaticResource LookupButton}"
+                  Click="SubmitSelections_Click" Content="{DynamicResource Lookup_SubmitSelections}"
+                  FontWeight="SemiBold" Visibility="Collapsed" />
+          <Button x:Name="CancelSelectionsButton" Style="{StaticResource LookupButton}"
+                  Click="CancelSelections_Click" Content="{DynamicResource Lookup_CancelSelections}" Visibility="Collapsed" />
+        </WrapPanel>
+      </DockPanel>
+      <TextBlock x:Name="ActivityText" Margin="0,3,0,0" TextWrapping="Wrap" Opacity="0.7"
+                 FontSize="11" Visibility="Collapsed" />
+    </StackPanel>
+  </Border>
+</Window>

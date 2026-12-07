@@ -21,6 +21,8 @@ public sealed class SelectionFlowController
   private readonly Action<int>? _updateClipboardHistoryMaxItems;
   private readonly Action? _suspendHotkeys;
   private readonly Action? _resumeHotkeys;
+  private readonly Func<string, string?>? _applyLookupHotkey;
+  private readonly Func<string, string?>? _applyLookupVoiceHotkey;
 
   private OverlayWindow? _overlay;
   private BubbleWindow? _bubble;
@@ -37,7 +39,9 @@ public sealed class SelectionFlowController
     Func<string, string?>? applyFloatingNoteHotkey = null,
     Action<int>? updateClipboardHistoryMaxItems = null,
     Action? suspendHotkeys = null,
-    Action? resumeHotkeys = null)
+    Action? resumeHotkeys = null,
+    Func<string, string?>? applyLookupHotkey = null,
+    Func<string, string?>? applyLookupVoiceHotkey = null)
     : this(
       settings,
       new TranslationService(settings),
@@ -51,6 +55,8 @@ public sealed class SelectionFlowController
       suspendHotkeys,
       resumeHotkeys)
   {
+    _applyLookupHotkey = applyLookupHotkey;
+    _applyLookupVoiceHotkey = applyLookupVoiceHotkey;
   }
 
   internal SelectionFlowController(
@@ -192,7 +198,9 @@ public sealed class SelectionFlowController
       {
         if (_settingsWindow is null)
         {
-          _settingsWindow = new SettingsWindow(_settings, _applyHotkey, _applyPasteHistoryHotkey, _applyScreenshotHotkey, _applyFloatingNoteHotkey, _updateClipboardHistoryMaxItems, _suspendHotkeys, _resumeHotkeys);
+          _settingsWindow = new SettingsWindow(
+            _settings, _applyHotkey, _applyPasteHistoryHotkey, _applyScreenshotHotkey, _applyFloatingNoteHotkey,
+            _updateClipboardHistoryMaxItems, _suspendHotkeys, _resumeHotkeys, _applyLookupHotkey, _applyLookupVoiceHotkey);
           _settingsWindow.Closed += (_, _) => _settingsWindow = null;
           _settingsWindow.Show();
         }

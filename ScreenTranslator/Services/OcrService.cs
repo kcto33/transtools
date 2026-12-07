@@ -73,6 +73,18 @@ public sealed class OcrService
     return await RecognizeWithLanguageAsync(enhancedSoftwareBitmap, tag, ct);
   }
 
+  internal async Task<IReadOnlyList<OcrLine>> RecognizeLinesAsync(Bitmap bitmap, string languageTag, CancellationToken ct)
+  {
+    ct.ThrowIfCancellationRequested();
+    if (!TryGetEngine(languageTag, out var engine))
+      return [];
+
+    using var converted = EnsureBgra32(bitmap);
+    using var softwareBitmap = ToSoftwareBitmap(converted);
+    var result = await engine.RecognizeAsync(softwareBitmap).AsTask(ct).ConfigureAwait(false);
+    return result.Lines;
+  }
+
   private async Task<string> RecognizeWithLanguageAsync(SoftwareBitmap softwareBitmap, string? languageTag, CancellationToken ct)
   {
     ct.ThrowIfCancellationRequested();

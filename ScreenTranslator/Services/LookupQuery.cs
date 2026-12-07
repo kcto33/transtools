@@ -1,0 +1,22 @@
+using System.Drawing;
+using System.Windows.Media.Imaging;
+
+namespace ScreenTranslator.Services;
+
+internal sealed record LookupInput(string? Text, byte[]? Image = null, string? MediaType = null);
+internal sealed record LookupScreenshot(Rectangle Bounds, BitmapSource Image);
+internal sealed record LookupTurn(string Question, string Summary);
+internal sealed record LookupSource(string Title, Uri Url);
+
+internal sealed record LookupAnswer(
+  string Summary,
+  string Details = "",
+  IReadOnlyList<LookupSource>? Sources = null,
+  bool CurrencyConverted = false);
+
+internal sealed record LookupVoiceAnswer(string? Transcript, LookupAnswer? Answer);
+
+internal sealed class LookupException(string messageKey) : Exception(messageKey)
+{
+  public string MessageKey { get; } = messageKey;
+}
