@@ -75,6 +75,7 @@ git push origin v1.0.3
 
 ## Recent Fixes
 
+- Selected-text capture now reads the foreground application's selected range through native Windows UIA3 before trying Ctrl+C. Browser text queries no longer rely solely on simulated copy; clipboard fallback preserves held Ctrl and waits for other modifiers to be released. Hosted Windows checks cover real Chrome and Edge web selections.
 - Added application updates in Settings > General and the tray menu. Checks run 10 seconds after startup and every 6 hours, and can be disabled. Download and installation start when the user clicks the update button.
 - Update installers retain the existing install directory and user/admin mode, wait for the old process to exit, and restart with the same settings profile. Users of versions without an updater need to manually install an updater-enabled release once.
 - Fixed saving settings before a floating note has a saved position; unset coordinates now round-trip without silently blocking the save.

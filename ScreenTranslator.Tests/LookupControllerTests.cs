@@ -26,6 +26,20 @@ namespace ScreenTranslator.Tests;
 public sealed class LookupControllerTests
 {
   [Fact]
+  public Task SelectedBrowserText_StartsATextQueryWithoutOpeningScreenshotSelection() => RunOnStaAsync(async () =>
+  {
+    using var fixture = new LookupFixture();
+    fixture.Text.Enqueue("大语言模型");
+    await fixture.Controller.StartAsync();
+
+    var request = Assert.Single(fixture.Lookups);
+    Assert.Contains(request.Text, text => text.Contains("大语言模型", StringComparison.Ordinal));
+    Assert.Empty(request.Images);
+    Assert.Equal(0, fixture.RegionCaptures);
+    Assert.Empty(fixture.Errors);
+  });
+
+  [Fact]
   public Task SupplementCollectsAcrossWindowsAndSendsTogetherOnlyOnSubmit() => RunOnStaAsync(async () =>
   {
     using var fixture = new LookupFixture();

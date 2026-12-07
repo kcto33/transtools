@@ -348,18 +348,10 @@ internal sealed class LookupController : IDisposable
       if (preferText)
       {
         var textHotkeyPressedAt = Stopwatch.GetTimestamp();
-        // A still-held Alt, Shift, or Win would turn the simulated Ctrl+C into another shortcut.
-        var deadline = Environment.TickCount64 + 220;
-        while (HotkeyService.HasCopyInterferingModifiers() && Environment.TickCount64 < deadline)
-          await Task.Delay(12, ct);
-
-        if (!HotkeyService.HasCopyInterferingModifiers())
-        {
-          var text = await _captureText(ct);
-          var selected = existing?.Draft?.Inputs ?? existing?.Inputs;
-          if (!string.IsNullOrWhiteSpace(text) && selected?.Any(input => input.Text == text) != true)
-            return new LookupCapture([new LookupInput(text)], GetCursorAnchor(), LookupInputKind.SelectedText, textHotkeyPressedAt);
-        }
+        var text = await _captureText(ct);
+        var selected = existing?.Draft?.Inputs ?? existing?.Inputs;
+        if (!string.IsNullOrWhiteSpace(text) && selected?.Any(input => input.Text == text) != true)
+          return new LookupCapture([new LookupInput(text)], GetCursorAnchor(), LookupInputKind.SelectedText, textHotkeyPressedAt);
       }
 
       existing?.Bubble.Hide();

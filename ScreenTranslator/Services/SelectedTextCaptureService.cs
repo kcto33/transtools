@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.ComponentModel;
 using System.Windows;
 using ScreenTranslator.Interop;
 using WpfClipboard = System.Windows.Clipboard;
@@ -10,6 +11,7 @@ namespace ScreenTranslator.Services;
 public sealed class SelectedTextCaptureService
 {
   private const int ClipboardRetryBudgetMs = 120;
+  private const int AutomationBudgetMs = 350;
   private static readonly SemaphoreSlim ClipboardCaptureGate = new(1, 1);
 
   private readonly IPlatform _platform;
@@ -84,7 +86,7 @@ public sealed class SelectedTextCaptureService
   {
     ct.ThrowIfCancellationRequested();
     using var budgetCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-    budgetCts.CancelAfter(TimeSpan.FromMilliseconds((long)_timeoutMs + _settleDelayMs + ClipboardRetryBudgetMs));
+    budgetCts.CancelAfter(TimeSpan.FromMilliseconds((long)_timeoutMs + _settleDelayMs + ClipboardRetryBudgetMs + AutomationBudgetMs));
     try
     {
       // Bound the entire probe, including clipboard snapshot and restoration.
@@ -101,6 +103,26 @@ public sealed class SelectedTextCaptureService
     ct.ThrowIfCancellationRequested();
     if (!_platform.CanCapture())
       return null;
+
+    using (var automation = CancellationTokenSource.CreateLinkedTokenSource(ct))
+    {
+      automation.CancelAfter(AutomationBudgetMs);
+      try
+      {
+        var selected = await _platform.ReadSelectedTextAsync(automation.Token).WaitAsync(automation.Token);
+        ct.ThrowIfCancellationRequested();
+        if (!string.IsNullOrWhiteSpace(selected))
+          return selected.Trim();
+      }
+      catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+      {
+        // A slow accessibility provider must not prevent the clipboard fallback.
+      }
+      catch (Exception ex) when (ex is not OperationCanceledException)
+      {
+        // Some applications do not implement an accessible text selection.
+      }
+    }
 
     ClipboardSnapshot? snapshot = null;
     var restoreClipboard = false;
@@ -166,11 +188,12 @@ public sealed class SelectedTextCaptureService
       {
         try
         {
-          await _platform.RestoreClipboardAsync(snapshot, expectedSequence, CancellationToken.None);
+          await _platform.RestoreClipboardAsync(snapshot, expectedSequence, CancellationToken.None)
+            .WaitAsync(TimeSpan.FromMilliseconds(ClipboardRetryBudgetMs));
         }
         catch
         {
-          // Clipboard restore is best effort.
+          // Restoration is best effort and must not discard text that has already been captured.
         }
       }
     }
@@ -181,6 +204,7 @@ public sealed class SelectedTextCaptureService
   internal interface IPlatform
   {
     bool CanCapture();
+    Task<string?> ReadSelectedTextAsync(CancellationToken ct) => Task.FromResult<string?>(null);
     Task<ClipboardSnapshot> CaptureClipboardAsync(CancellationToken ct);
     Task ClearClipboardAsync(CancellationToken ct);
     uint GetClipboardSequenceNumber();
@@ -210,7 +234,20 @@ public sealed class SelectedTextCaptureService
 
   private sealed class Platform : IPlatform
   {
-    public bool CanCapture() => NativeMethods.GetForegroundWindow() != IntPtr.Zero;
+    private IntPtr _captureWindow;
+
+    public bool CanCapture()
+    {
+      _captureWindow = NativeMethods.GetForegroundWindow();
+      return _captureWindow != IntPtr.Zero;
+    }
+
+    public async Task<string?> ReadSelectedTextAsync(CancellationToken ct)
+    {
+      var window = _captureWindow;
+      var selected = await SelectedTextAutomation.ReadAsync(window, ct).ConfigureAwait(false);
+      return NativeMethods.GetForegroundWindow() == window ? selected : null;
+    }
 
     public async Task<ClipboardSnapshot> CaptureClipboardAsync(CancellationToken ct)
     {
@@ -318,20 +355,37 @@ public sealed class SelectedTextCaptureService
       }
     }
 
-    public Task SendCopyAsync(CancellationToken ct)
+    public async Task SendCopyAsync(CancellationToken ct)
     {
       ct.ThrowIfCancellationRequested();
+      while (HotkeyService.HasCopyInterferingModifiers())
+        await Task.Delay(12, ct);
+      ct.ThrowIfCancellationRequested();
+      if (NativeMethods.GetForegroundWindow() != _captureWindow)
+        throw new InvalidOperationException("The selected-text target is no longer in the foreground.");
 
-      var inputs = new[]
+      var inputs = new List<NativeMethods.INPUT>();
+      var controlHeld = (NativeMethods.GetAsyncKeyState((int)NativeMethods.VK_CONTROL) & 0x8000) != 0;
+      if (!controlHeld)
+        inputs.Add(CreateKeyInput(NativeMethods.VK_CONTROL, 0));
+      inputs.Add(CreateKeyInput(NativeMethods.VK_C, 0));
+      inputs.Add(CreateKeyInput(NativeMethods.VK_C, NativeMethods.KEYEVENTF_KEYUP));
+      if (!controlHeld)
+        inputs.Add(CreateKeyInput(NativeMethods.VK_CONTROL, NativeMethods.KEYEVENTF_KEYUP));
+
+      var sent = NativeMethods.SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<NativeMethods.INPUT>());
+      if (sent != inputs.Count)
       {
-        CreateKeyInput(NativeMethods.VK_CONTROL, 0),
-        CreateKeyInput(NativeMethods.VK_C, 0),
-        CreateKeyInput(NativeMethods.VK_C, NativeMethods.KEYEVENTF_KEYUP),
-        CreateKeyInput(NativeMethods.VK_CONTROL, NativeMethods.KEYEVENTF_KEYUP),
-      };
-
-      NativeMethods.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<NativeMethods.INPUT>());
-      return Task.CompletedTask;
+        var error = Marshal.GetLastWin32Error();
+        if (sent > 0)
+        {
+          var release = new List<NativeMethods.INPUT> { CreateKeyInput(NativeMethods.VK_C, NativeMethods.KEYEVENTF_KEYUP) };
+          if (!controlHeld)
+            release.Add(CreateKeyInput(NativeMethods.VK_CONTROL, NativeMethods.KEYEVENTF_KEYUP));
+          NativeMethods.SendInput((uint)release.Count, release.ToArray(), Marshal.SizeOf<NativeMethods.INPUT>());
+        }
+        throw new Win32Exception(error);
+      }
     }
 
     private static NativeMethods.INPUT CreateKeyInput(uint virtualKey, uint flags)
