@@ -19,21 +19,25 @@
       <Setter Property="BorderThickness" Value="0" />
       <Setter Property="Padding" Value="0" />
       <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
-      <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Disabled" />
+      <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
     </Style>
     <Style TargetType="ListBoxItem">
       <Setter Property="Padding" Value="6,4" />
-      <Setter Property="Margin" Value="0" />
+      <Setter Property="Margin" Value="0,1" />
+      <Setter Property="Cursor" Value="Hand" />
       <Setter Property="HorizontalContentAlignment" Value="Stretch" />
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="ListBoxItem">
-            <Border x:Name="ItemChrome" Background="Transparent" CornerRadius="4">
+            <Border x:Name="ItemChrome" Background="Transparent" CornerRadius="4" Padding="{TemplateBinding Padding}">
               <ContentPresenter />
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsSelected" Value="True">
-                <Setter TargetName="ItemChrome" Property="Background" Value="#11000000" />
+                <Setter TargetName="ItemChrome" Property="Background" Value="#14000000" />
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="ItemChrome" Property="Background" Value="#0E000000" />
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -48,6 +52,38 @@
           BorderThickness="1"
           BorderBrush="#22000000"
           Padding="10">
-    <ListBox x:Name="ItemsList" MinWidth="220" />
+    <ListBox x:Name="ItemsList"
+             MinWidth="220"
+             MaxHeight="420"
+             PreviewMouseLeftButtonUp="ItemsList_PreviewMouseLeftButtonUp">
+      <ListBox.ItemTemplate>
+        <DataTemplate>
+          <Grid>
+            <TextBlock Text="{Binding Preview}"
+                       TextTrimming="CharacterEllipsis"
+                       VerticalAlignment="Center"
+                       Visibility="{Binding TextVisibility}" />
+            <StackPanel Orientation="Horizontal"
+                        VerticalAlignment="Center"
+                        Visibility="{Binding ImageVisibility}">
+              <Border CornerRadius="4"
+                      BorderBrush="#22000000"
+                      BorderThickness="1"
+                      ClipToBounds="True"
+                      Margin="0,0,8,0">
+                <Image Source="{Binding Thumbnail}"
+                       MaxWidth="128"
+                       MaxHeight="52"
+                       Stretch="Uniform" />
+              </Border>
+              <TextBlock Text="{Binding Preview}"
+                         VerticalAlignment="Center"
+                         Opacity="0.78"
+                         FontSize="12" />
+            </StackPanel>
+          </Grid>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
   </Border>
 </Window>

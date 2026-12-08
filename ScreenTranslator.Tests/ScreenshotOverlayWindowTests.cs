@@ -542,6 +542,7 @@ public sealed class ScreenshotOverlayWindowTests
       [
         "Save",
         "Copy",
+        "Ocr",
         "LongScreenshot",
         "Gif",
         "Redraw",

@@ -1,7 +1,10 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using ScreenTranslator.Interop;
+using WpfClipboard = System.Windows.Clipboard;
 
 namespace ScreenTranslator.Services;
 
@@ -65,6 +68,118 @@ internal static class ClipboardThread
     }
 
     return null;
+  }
+
+  /// <summary>
+  /// Reads an image from the Windows clipboard on the dedicated STA thread and encodes it as PNG.
+  /// </summary>
+  internal static async Task<(byte[] PngBytes, int Width, int Height)?> TryGetImagePngAsync(
+    int maxEdgePx = 4096,
+    int maxBytes = 12 * 1024 * 1024,
+    CancellationToken ct = default)
+  {
+    var context = await Worker.Value.WaitAsync(ct).ConfigureAwait(false);
+    for (var attempt = 0; attempt < 4; attempt++)
+    {
+      ct.ThrowIfCancellationRequested();
+      try
+      {
+        var image = await context.Dispatcher
+          .InvokeAsync(() =>
+          {
+            if (!WpfClipboard.ContainsImage())
+              return null;
+
+            var bmp = WpfClipboard.GetImage();
+            if (bmp is null || bmp.PixelWidth <= 0 || bmp.PixelHeight <= 0 ||
+                bmp.PixelWidth > maxEdgePx || bmp.PixelHeight > maxEdgePx)
+              return null;
+
+            if (!bmp.IsFrozen)
+              bmp.Freeze();
+            return bmp;
+          }, DispatcherPriority.Normal, ct)
+          .Task.WaitAsync(ct).ConfigureAwait(false);
+
+        if (image is null)
+          return null;
+
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(image));
+        using var stream = new MemoryStream();
+        encoder.Save(stream);
+        if (stream.Length == 0 || stream.Length > maxBytes)
+          return null;
+
+        return (stream.ToArray(), image.PixelWidth, image.PixelHeight);
+      }
+      catch (OperationCanceledException)
+      {
+        throw;
+      }
+      catch (Exception ex) when (ex is COMException or ExternalException)
+      {
+        await Task.Delay(20 * (attempt + 1), ct).ConfigureAwait(false);
+      }
+      catch
+      {
+        return null;
+      }
+    }
+
+    return null;
+  }
+
+  /// <summary>
+  /// Writes a PNG-encoded image to the Windows clipboard on the dedicated STA thread.
+  /// </summary>
+  internal static async Task<bool> TrySetImagePngAsync(byte[] pngBytes, CancellationToken ct = default)
+  {
+    if (pngBytes is null || pngBytes.Length == 0)
+      return false;
+
+    BitmapImage bitmap;
+    try
+    {
+      bitmap = new BitmapImage();
+      using var stream = new MemoryStream(pngBytes, writable: false);
+      bitmap.BeginInit();
+      bitmap.CacheOption = BitmapCacheOption.OnLoad;
+      bitmap.StreamSource = stream;
+      bitmap.EndInit();
+      bitmap.Freeze();
+    }
+    catch
+    {
+      return false;
+    }
+
+    var context = await Worker.Value.WaitAsync(ct).ConfigureAwait(false);
+    for (var attempt = 0; attempt < 6; attempt++)
+    {
+      ct.ThrowIfCancellationRequested();
+      try
+      {
+        await context.Dispatcher
+          .InvokeAsync(() => WpfClipboard.SetImage(bitmap), DispatcherPriority.Normal, ct)
+          .Task.WaitAsync(ct).ConfigureAwait(false);
+        return true;
+      }
+      catch (OperationCanceledException)
+      {
+        throw;
+      }
+      catch (Exception ex) when (ex is COMException or ExternalException)
+      {
+        await Task.Delay(20 * (attempt + 1), ct).ConfigureAwait(false);
+      }
+      catch
+      {
+        return false;
+      }
+    }
+
+    return false;
   }
 
   private static bool TrySetUnicodeTextWin32(IntPtr ownerHwnd, string text)

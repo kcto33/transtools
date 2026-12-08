@@ -134,12 +134,18 @@ public sealed class OcrService
       if (_engines.TryGetValue(tag, out var cached))
         return cached;
 
-      var engine = OcrEngine.TryCreateFromLanguage(new Language(tag))
-        ?? throw new InvalidOperationException($"Failed to create OCR engine for language '{tag}'.");
-
-      _engines[tag] = engine;
-      return engine;
+      var engine = OcrEngine.TryCreateFromLanguage(new Language(tag));
+      if (engine is not null)
+      {
+        _engines[tag] = engine;
+        return engine;
+      }
     }
+
+    // Requested OCR language pack is not installed on this Windows machine.
+    // Gracefully fall back to an installed system OCR engine (e.g. zh-Hans also recognizes Latin/English text)
+    // rather than failing outright.
+    return GetFallbackEngine();
   }
 
   private static string NormalizeLanguage(string? tag)
@@ -156,9 +162,24 @@ public sealed class OcrService
 
   private OcrEngine GetFallbackEngine()
   {
-    return _fallback ??= OcrEngine.TryCreateFromUserProfileLanguages()
-      ?? OcrEngine.TryCreateFromLanguage(new Language("en"))
-      ?? throw new InvalidOperationException("Failed to create OCR engine.");
+    if (_fallback is not null)
+      return _fallback;
+
+    var engine = OcrEngine.TryCreateFromUserProfileLanguages()
+      ?? OcrEngine.TryCreateFromLanguage(new Language("en"));
+
+    if (engine is null)
+    {
+      foreach (var available in OcrEngine.AvailableRecognizerLanguages)
+      {
+        engine = OcrEngine.TryCreateFromLanguage(available);
+        if (engine is not null)
+          break;
+      }
+    }
+
+    return _fallback = engine
+      ?? throw new InvalidOperationException("Failed to create OCR engine. No Windows OCR language pack is installed.");
   }
 
   private bool TryGetEngine(string? languageTag, out OcrEngine engine)

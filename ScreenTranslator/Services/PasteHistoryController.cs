@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 
 using ScreenTranslator.Interop;
+using ScreenTranslator.Models;
 using ScreenTranslator.Windows;
 
 using WpfApplication = System.Windows.Application;
@@ -40,12 +41,12 @@ public sealed class PasteHistoryController : IDisposable
         return;
       }
 
-      var items = _history.GetRecent();
-      if (items.Count == 0)
+      var entries = _history.GetRecentEntries();
+      if (entries.Count == 0)
         return;
 
       _window ??= CreateWindow();
-      _window.SetItems(items);
+      _window.SetEntries(entries);
       _window.ShowAtCursor();
 
       EnsureKeyboardHook();
@@ -73,7 +74,26 @@ public sealed class PasteHistoryController : IDisposable
       RemoveKeyboardHook();
       _window = null;
     };
+    w.ItemActivated += async (_, entry) => await PasteEntryAsync(entry);
     return w;
+  }
+
+  private async Task PasteEntryAsync(ClipboardHistoryEntry? entry)
+  {
+    _window?.Close();
+    if (entry is null)
+      return;
+
+    try
+    {
+      await _history.SetClipboardEntryAsync(entry);
+      await Task.Delay(100);
+      SendCtrlV();
+    }
+    catch
+    {
+      // ignore
+    }
   }
 
   private void EnsureKeyboardHook()
@@ -127,29 +147,8 @@ public sealed class PasteHistoryController : IDisposable
         {
           WpfApplication.Current.Dispatcher.BeginInvoke(async () =>
           {
-            var text = _window?.SelectedText;
-            if (string.IsNullOrWhiteSpace(text))
-            {
-              _window?.Close();
-              return;
-            }
-
-            // Close window first to return focus to the original app
-            _window?.Close();
-
-            try
-            {
-              await _history.SetClipboardTextAsync(text);
-
-              // Delay to ensure focus has returned to the original app
-              await Task.Delay(100);
-
-              SendCtrlV();
-            }
-            catch
-            {
-              // ignore
-            }
+            var entry = _window?.SelectedEntry;
+            await PasteEntryAsync(entry);
           });
           return new IntPtr(1);
         }

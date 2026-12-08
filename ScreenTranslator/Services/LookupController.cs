@@ -43,6 +43,7 @@ internal sealed class LookupController : IDisposable
     public CancellationTokenSource? VoiceOperation { get; set; }
     public string? LastQuestion { get; set; }
     public string? LastSummary { get; set; }
+    public LookupAnswer? LastAnswer { get; set; }
     public string? VoiceSummary { get; set; }
     public string? SummaryBeforeVoice { get; set; }
   }
@@ -113,6 +114,7 @@ internal sealed class LookupController : IDisposable
     popup.RetryRequested += async (_, _) => await RetryQueryAsync(session);
     popup.VoiceHoldStarted += async release => await StartVoiceAsync(session, _ => release, replaceQuestion: false);
     popup.VoiceRetryHoldStarted += async release => await StartVoiceAsync(session, _ => release, replaceQuestion: true);
+    popup.CurrencySwitchRequested += async target => await SwitchCurrencyAsync(session, target);
     var query = SubmitAsync(session, null, selection.InputKind, selection.StartedTimestamp);
     popup.ShowAt(selection.Anchor);
     await query;
@@ -461,6 +463,7 @@ internal sealed class LookupController : IDisposable
 
       session.Bubble.SetAnswer(result);
       session.LastSummary = result.Summary;
+      session.LastAnswer = result;
       lookup.Accept(result);
     }
     catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -500,6 +503,51 @@ internal sealed class LookupController : IDisposable
         if (!ct.IsCancellationRequested && ReferenceEquals(session.Request, request) && ReferenceEquals(session, _session))
           session.Bubble.SetAnswer(new LookupAnswer(summary));
       });
+    }
+  }
+
+  private async Task SwitchCurrencyAsync(Session session, string targetCurrency)
+  {
+    if (_selecting || !ReferenceEquals(session, _session) || session.Request is not null ||
+        session.LastAnswer is not { Currency: not null } currentAnswer)
+      return;
+
+    var chinese = LocalizationService.Instance.CurrentLanguage == "zh-CN";
+    using var request = CancellationTokenSource.CreateLinkedTokenSource(session.Lifetime.Token);
+    session.Request = request;
+    session.Bubble.SetQueryRunning(true);
+    try
+    {
+      var updated = await Task.Run(
+        () => _queries.ConvertAnswerCurrencyAsync(currentAnswer, targetCurrency, chinese, request.Token),
+        request.Token);
+      if (request.IsCancellationRequested || !ReferenceEquals(session, _session))
+        return;
+
+      session.LastAnswer = updated;
+      session.LastSummary = updated.Summary;
+      session.Bubble.SetAnswer(updated);
+      if (updated.CurrencyConverted &&
+          LookupCurrency.ObservePreference(_settings.Settings.Lookup, targetCurrency))
+      {
+        _settings.Save();
+      }
+    }
+    catch (OperationCanceledException) when (request.IsCancellationRequested)
+    {
+    }
+    catch
+    {
+      // Keep previous converted answer intact if rate lookup fails transiently.
+    }
+    finally
+    {
+      if (ReferenceEquals(session.Request, request))
+      {
+        session.Request = null;
+        if (ReferenceEquals(session, _session))
+          session.Bubble.SetQueryRunning(false);
+      }
     }
   }
 

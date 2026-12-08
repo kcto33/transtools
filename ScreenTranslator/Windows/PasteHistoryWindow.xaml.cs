@@ -1,7 +1,11 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 using ScreenTranslator.Interop;
 using ScreenTranslator.Models;
@@ -10,7 +14,6 @@ using ScreenTranslator.Services;
 using Screen = System.Windows.Forms.Screen;
 using WpfColor = System.Windows.Media.Color;
 using WpfColorConverter = System.Windows.Media.ColorConverter;
-using WpfFontFamily = System.Windows.Media.FontFamily;
 using SolidColorBrush = System.Windows.Media.SolidColorBrush;
 using DpiScale = System.Windows.DpiScale;
 
@@ -19,6 +22,7 @@ namespace ScreenTranslator.Windows;
 public partial class PasteHistoryWindow : Window
 {
   private const int PreviewMaxChars = 60;
+  private const int ThumbnailDecodeWidth = 256;
 
   private readonly BubbleSettings _bubbleSettings;
   private DpiScale _dpi;
@@ -27,19 +31,21 @@ public partial class PasteHistoryWindow : Window
   private NativeMethods.LowLevelMouseProc? _mouseHookProc;
   private Screen? _screen;
 
+  public event EventHandler<ClipboardHistoryEntry>? ItemActivated;
+
   public PasteHistoryWindow(BubbleSettings? bubbleSettings = null)
   {
     InitializeComponent();
 
     _bubbleSettings = bubbleSettings ?? new BubbleSettings();
     ApplyBubbleStyle();
-
-    ItemsList.DisplayMemberPath = nameof(HistoryItem.Preview);
   }
 
   public int SelectedIndex => ItemsList.SelectedIndex;
 
-  public string? SelectedText => (ItemsList.SelectedItem as HistoryItem)?.Text;
+  public string? SelectedText => (ItemsList.SelectedItem as HistoryItem)?.Entry.Text;
+
+  public ClipboardHistoryEntry? SelectedEntry => (ItemsList.SelectedItem as HistoryItem)?.Entry;
 
   protected override void OnSourceInitialized(EventArgs e)
   {
@@ -62,13 +68,38 @@ public partial class PasteHistoryWindow : Window
 
   public void SetItems(IReadOnlyList<string> items)
   {
-    var list = items
+    var entries = items
       .Where(s => !string.IsNullOrWhiteSpace(s))
-      .Select(s => new HistoryItem(s, BuildPreview(s)))
+      .Select(ClipboardHistoryEntry.FromText)
       .ToArray();
+    SetEntries(entries);
+  }
+
+  public void SetEntries(IReadOnlyList<ClipboardHistoryEntry> entries)
+  {
+    var list = new List<HistoryItem>(entries.Count);
+    foreach (var entry in entries)
+    {
+      if (entry.Kind == ClipboardHistoryEntryKind.Text && !string.IsNullOrWhiteSpace(entry.Text))
+      {
+        list.Add(new HistoryItem(entry, BuildPreview(entry.Text), null, Visibility.Visible, Visibility.Collapsed));
+      }
+      else if (entry.Kind == ClipboardHistoryEntryKind.Image && entry.ImagePngBytes is { Length: > 0 })
+      {
+        var thumb = DecodeThumbnail(entry.ImagePngBytes);
+        if (thumb is null)
+          continue;
+
+        var label = string.Format(
+          LocalizationService.GetString("PasteHistory_ImageLabel", "Image {0} × {1}"),
+          entry.ImageWidth,
+          entry.ImageHeight);
+        list.Add(new HistoryItem(entry, label, thumb, Visibility.Collapsed, Visibility.Visible));
+      }
+    }
 
     ItemsList.ItemsSource = list;
-    ItemsList.SelectedIndex = list.Length > 0 ? 0 : -1;
+    ItemsList.SelectedIndex = list.Count > 0 ? 0 : -1;
   }
 
   public void MoveSelection(int delta)
@@ -86,6 +117,7 @@ public partial class PasteHistoryWindow : Window
       idx += count;
 
     ItemsList.SelectedIndex = idx;
+    ItemsList.ScrollIntoView(ItemsList.SelectedItem);
   }
 
   public void ShowAtCursor()
@@ -95,7 +127,6 @@ public partial class PasteHistoryWindow : Window
 
     _screen = Screen.FromPoint(new System.Drawing.Point(p.X, p.Y));
 
-    // 应用样式（包括基于屏幕的最大宽度）
     ApplyBubbleStyle();
 
     if (!IsVisible)
@@ -103,6 +134,39 @@ public partial class PasteHistoryWindow : Window
 
     UpdateLayout();
     PlaceNear(p);
+  }
+
+  private void ItemsList_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+  {
+    var dep = e.OriginalSource as DependencyObject;
+    while (dep is not null && dep is not ListBoxItem)
+      dep = VisualTreeHelper.GetParent(dep);
+
+    if (dep is ListBoxItem { DataContext: HistoryItem item })
+    {
+      ItemsList.SelectedItem = item;
+      ItemActivated?.Invoke(this, item.Entry);
+    }
+  }
+
+  private static BitmapSource? DecodeThumbnail(byte[] pngBytes)
+  {
+    try
+    {
+      var bmp = new BitmapImage();
+      using var stream = new MemoryStream(pngBytes, writable: false);
+      bmp.BeginInit();
+      bmp.CacheOption = BitmapCacheOption.OnLoad;
+      bmp.DecodePixelWidth = ThumbnailDecodeWidth;
+      bmp.StreamSource = stream;
+      bmp.EndInit();
+      bmp.Freeze();
+      return bmp;
+    }
+    catch
+    {
+      return null;
+    }
   }
 
   private void PlaceNear(NativeMethods.POINT cursorPx)
@@ -149,11 +213,10 @@ public partial class PasteHistoryWindow : Window
       ItemsList.FontFamily = BubbleSkinService.CreateFontFamily(_bubbleSettings.FontFamily);
       ItemsList.FontSize = _bubbleSettings.FontSize;
 
-      // 应用最大宽度比例
       if (_screen is not null)
       {
         var maxWidth = Math.Max(220, (int)(_screen.WorkingArea.Width * _bubbleSettings.MaxWidthRatio));
-        ItemsList.MaxWidth = maxWidth - _bubbleSettings.Padding * 2 - 2; // 减去 padding 和 border
+        ItemsList.MaxWidth = maxWidth - _bubbleSettings.Padding * 2 - 2;
       }
     }
     catch
@@ -230,5 +293,10 @@ public partial class PasteHistoryWindow : Window
     return pt.X >= r.Left && pt.X <= r.Right && pt.Y >= r.Top && pt.Y <= r.Bottom;
   }
 
-  private sealed record HistoryItem(string Text, string Preview);
+  private sealed record HistoryItem(
+    ClipboardHistoryEntry Entry,
+    string Preview,
+    BitmapSource? Thumbnail,
+    Visibility TextVisibility,
+    Visibility ImageVisibility);
 }

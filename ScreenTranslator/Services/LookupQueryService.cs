@@ -314,19 +314,49 @@ internal sealed class LookupQueryService
     }
   }
 
+  internal async Task<LookupAnswer> ConvertAnswerCurrencyAsync(
+    LookupAnswer currentAnswer, string newTargetCurrency, bool chinese, CancellationToken ct)
+  {
+    ct.ThrowIfCancellationRequested();
+    if (currentAnswer.Currency is not { } context || !LookupCurrency.IsCode(newTargetCurrency))
+      return currentAnswer;
+
+    var target = newTargetCurrency.ToUpperInvariant();
+    if (string.Equals(context.TargetCurrency, target, StringComparison.OrdinalIgnoreCase))
+      return currentAnswer;
+
+    var baseAnswer = new LookupAnswer(context.BaseSummary, context.BaseDetails, context.BaseSources);
+    if (string.Equals(context.OriginalAmount.Code, target, StringComparison.OrdinalIgnoreCase))
+    {
+      var originalText = AmountText(context.OriginalAmount.Amount, context.OriginalAmount.Code, chinese);
+      var summary = string.IsNullOrWhiteSpace(context.BaseSummary) ? originalText : context.BaseSummary;
+      return new LookupAnswer(
+        summary,
+        context.BaseDetails,
+        context.BaseSources,
+        CurrencyConverted: true,
+        Currency: context with { TargetCurrency = target });
+    }
+
+    var rate = await _rates.GetAsync(context.OriginalAmount.Code, target, ct).ConfigureAwait(false);
+    return AddConversion(baseAnswer, context.OriginalAmount, target, chinese, rate);
+  }
+
   private static LookupAnswer AddConversion(
     LookupAnswer answer, CurrencyAmount amount, string target, bool chinese, LookupRate? quote)
   {
-    if (amount.Code == target)
-      return answer with { CurrencyConverted = true };
-
     var details = LookupCurrency.RemoveEstimatedConversion(answer.Details, target);
     var modelSummary = LookupCurrency.RemoveEstimatedConversion(answer.Summary, target);
+    var context = new LookupCurrencyContext(amount, target, modelSummary, details, answer.Sources);
+
+    if (amount.Code == target)
+      return answer with { CurrencyConverted = true, Currency = context };
+
     if (quote is null)
     {
       var note = chinese ? "暂时查不到这组货币的汇率。" : "The exchange rate is currently unavailable.";
       var summaryWithoutEstimate = modelSummary.Length == 0 ? AmountText(amount.Amount, amount.Code, chinese) : modelSummary;
-      return answer with { Summary = summaryWithoutEstimate, Details = AppendDetail(details, note) };
+      return answer with { Summary = summaryWithoutEstimate, Details = AppendDetail(details, note), Currency = context };
     }
 
     var from = AmountText(amount.Amount, amount.Code, chinese);
@@ -343,7 +373,7 @@ internal sealed class LookupQueryService
     var rate = quote.Rate.ToString("G29", CultureInfo.InvariantCulture);
     var detail = $"{conversion}\n1 {amount.Code} = {rate} {target} ({quote.Date:yyyy-MM-dd})";
     return new LookupAnswer(
-      summary, AppendDetail(details, detail), [quote.Source, .. (answer.Sources ?? [])], CurrencyConverted: true);
+      summary, AppendDetail(details, detail), [quote.Source, .. (answer.Sources ?? [])], CurrencyConverted: true, Currency: context);
   }
 
   private static string AmountText(decimal amount, string code, bool chinese, bool round = false)

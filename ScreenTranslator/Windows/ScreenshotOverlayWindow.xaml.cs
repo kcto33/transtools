@@ -97,6 +97,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   private double _dpiScaleX = 1.0;
   private double _dpiScaleY = 1.0;
   private bool _isSyncingOverlayBounds;
+  private bool _isRunningOcr;
   private bool _isClosed;
 
   public ScreenshotOverlayWindow(
@@ -251,6 +252,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     [
       "Save",
       "Copy",
+      "Ocr",
       "LongScreenshot",
       "Gif",
       "Redraw",
@@ -1157,6 +1159,103 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     CopySelection();
     await Task.Delay(350);
     Close();
+  }
+
+  private async void BtnOcr_Click(object sender, RoutedEventArgs e)
+  {
+    if (_isRunningOcr || _isClosed)
+    {
+      return;
+    }
+
+    var output = GetCurrentOutputImage();
+    if (output is null)
+    {
+      return;
+    }
+
+    _isRunningOcr = true;
+    BtnOcr.IsEnabled = false;
+    ShowStatus(LocalizationService.GetString("Screenshot_Status_OcrRunning", "Extracting text..."));
+
+    try
+    {
+      var text = await ExtractTextFromImageAsync(output, CancellationToken.None);
+      if (_isClosed)
+      {
+        return;
+      }
+
+      if (string.IsNullOrWhiteSpace(text))
+      {
+        ShowStatus(LocalizationService.GetString("Screenshot_Status_OcrEmpty", "No text detected."));
+        return;
+      }
+
+      if (!await ClipboardThread.TrySetTextAsync(text))
+      {
+        try { WpfClipboard.SetText(text); } catch { }
+      }
+
+      ShowStatus(LocalizationService.GetString("Screenshot_Status_OcrCopied", "Text copied."));
+      await Task.Delay(450);
+      if (!_isClosed)
+      {
+        Close();
+      }
+    }
+    catch
+    {
+      if (!_isClosed)
+      {
+        ShowStatus(LocalizationService.GetString("Screenshot_Status_OcrFailed", "Text extraction failed."));
+      }
+    }
+    finally
+    {
+      _isRunningOcr = false;
+      if (!_isClosed)
+      {
+        BtnOcr.IsEnabled = true;
+      }
+    }
+  }
+
+  internal static async Task<string> ExtractTextFromImageAsync(BitmapSource image, CancellationToken ct)
+  {
+    ct.ThrowIfCancellationRequested();
+    var frozen = image.IsFrozen ? image : (BitmapSource)image.GetAsFrozen();
+    return await Task.Run(async () =>
+    {
+      using var bitmap = ConvertBitmapSourceToDrawingBitmap(frozen);
+      var ocr = new OcrService();
+      return (await ocr.RecognizeAsync(bitmap, "auto", ct)).Trim();
+    }, ct);
+  }
+
+  private static System.Drawing.Bitmap ConvertBitmapSourceToDrawingBitmap(BitmapSource source)
+  {
+    var formatted = source.Format == PixelFormats.Bgra32
+      ? source
+      : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+
+    var width = formatted.PixelWidth;
+    var height = formatted.PixelHeight;
+    var bitmap = new System.Drawing.Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+    var data = bitmap.LockBits(
+      new WinRect(0, 0, width, height),
+      System.Drawing.Imaging.ImageLockMode.WriteOnly,
+      System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+    try
+    {
+      formatted.CopyPixels(Int32Rect.Empty, data.Scan0, data.Stride * height, data.Stride);
+    }
+    finally
+    {
+      bitmap.UnlockBits(data);
+    }
+
+    return bitmap;
   }
 
   private async void BtnSave_Click(object sender, RoutedEventArgs e)

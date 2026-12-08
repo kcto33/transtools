@@ -1,6 +1,8 @@
+using System.Security.Cryptography;
 using System.Windows.Interop;
 
 using ScreenTranslator.Interop;
+using ScreenTranslator.Models;
 
 using WpfApplication = System.Windows.Application;
 
@@ -11,19 +13,26 @@ public sealed class ClipboardHistoryService : IDisposable
   private const int MaxTextLength = 100_000;
 
   private readonly object _lock = new();
-  private readonly List<string> _recent = new();
+  private readonly List<ClipboardHistoryEntry> _recent = new();
   private int _maxItems;
   private HwndSource? _source;
   private volatile string? _suppressTextOnce;
+  private volatile string? _suppressImageHashOnce;
   private int _suppressTrackingDepth;
   private bool _disposed;
 
   public event EventHandler? HistoryChanged;
 
   public ClipboardHistoryService(int maxItems = 3)
+    : this(maxItems, enableListener: true)
+  {
+  }
+
+  internal ClipboardHistoryService(int maxItems, bool enableListener)
   {
     _maxItems = Math.Clamp(maxItems, 1, 20);
-    InitializeListenerWindow();
+    if (enableListener)
+      InitializeListenerWindow();
   }
 
   /// <summary>
@@ -35,7 +44,6 @@ public sealed class ClipboardHistoryService : IDisposable
     lock (_lock)
     {
       _maxItems = newMax;
-      // 如果当前历史条目超过新的最大值，截断多余的
       if (_recent.Count > _maxItems)
       {
         _recent.RemoveRange(_maxItems, _recent.Count - _maxItems);
@@ -44,6 +52,17 @@ public sealed class ClipboardHistoryService : IDisposable
   }
 
   public IReadOnlyList<string> GetRecent()
+  {
+    lock (_lock)
+    {
+      return _recent
+        .Where(e => e.Kind == ClipboardHistoryEntryKind.Text && !string.IsNullOrEmpty(e.Text))
+        .Select(e => e.Text!)
+        .ToArray();
+    }
+  }
+
+  public IReadOnlyList<ClipboardHistoryEntry> GetRecentEntries()
   {
     lock (_lock)
     {
@@ -59,10 +78,27 @@ public sealed class ClipboardHistoryService : IDisposable
     if (text.Length > MaxTextLength)
       text = text[..MaxTextLength];
 
-    // 使用 Interlocked 确保线程安全的写入
     Interlocked.Exchange(ref _suppressTextOnce, text);
-
     await ClipboardThread.TrySetTextAsync(text, ct);
+  }
+
+  public async Task SetClipboardEntryAsync(ClipboardHistoryEntry entry, CancellationToken ct = default)
+  {
+    ArgumentNullException.ThrowIfNull(entry);
+    ct.ThrowIfCancellationRequested();
+
+    if (entry.Kind == ClipboardHistoryEntryKind.Text && !string.IsNullOrEmpty(entry.Text))
+    {
+      await SetClipboardTextAsync(entry.Text, ct);
+      return;
+    }
+
+    if (entry.Kind == ClipboardHistoryEntryKind.Image && entry.ImagePngBytes is { Length: > 0 })
+    {
+      var hash = entry.ImageHash ?? ComputeImageHash(entry.ImagePngBytes);
+      Interlocked.Exchange(ref _suppressImageHashOnce, hash);
+      await ClipboardThread.TrySetImagePngAsync(entry.ImagePngBytes, ct);
+    }
   }
 
   public IDisposable SuppressTracking()
@@ -85,6 +121,71 @@ public sealed class ClipboardHistoryService : IDisposable
       _source = null;
     }
   }
+
+  internal void AddTextEntry(string text)
+  {
+    if (string.IsNullOrWhiteSpace(text))
+      return;
+
+    if (text.Length > MaxTextLength)
+      text = text[..MaxTextLength];
+
+    var entry = ClipboardHistoryEntry.FromText(text);
+    var changed = false;
+    lock (_lock)
+    {
+      if (_recent.Count > 0 &&
+          _recent[0].Kind == ClipboardHistoryEntryKind.Text &&
+          string.Equals(_recent[0].Text, text, StringComparison.Ordinal))
+      {
+        return;
+      }
+
+      _recent.RemoveAll(e => e.Kind == ClipboardHistoryEntryKind.Text &&
+                             string.Equals(e.Text, text, StringComparison.Ordinal));
+      _recent.Insert(0, entry);
+      if (_recent.Count > _maxItems)
+        _recent.RemoveRange(_maxItems, _recent.Count - _maxItems);
+
+      changed = true;
+    }
+
+    if (changed)
+      HistoryChanged?.Invoke(this, EventArgs.Empty);
+  }
+
+  internal void AddImageEntry(byte[] pngBytes, int width, int height)
+  {
+    if (pngBytes is null || pngBytes.Length == 0 || width <= 0 || height <= 0)
+      return;
+
+    var hash = ComputeImageHash(pngBytes);
+    var entry = ClipboardHistoryEntry.FromImage(pngBytes, hash, width, height);
+    var changed = false;
+    lock (_lock)
+    {
+      if (_recent.Count > 0 &&
+          _recent[0].Kind == ClipboardHistoryEntryKind.Image &&
+          string.Equals(_recent[0].ImageHash, hash, StringComparison.Ordinal))
+      {
+        return;
+      }
+
+      _recent.RemoveAll(e => e.Kind == ClipboardHistoryEntryKind.Image &&
+                             string.Equals(e.ImageHash, hash, StringComparison.Ordinal));
+      _recent.Insert(0, entry);
+      if (_recent.Count > _maxItems)
+        _recent.RemoveRange(_maxItems, _recent.Count - _maxItems);
+
+      changed = true;
+    }
+
+    if (changed)
+      HistoryChanged?.Invoke(this, EventArgs.Empty);
+  }
+
+  internal static string ComputeImageHash(byte[] bytes) =>
+    Convert.ToHexString(SHA256.HashData(bytes));
 
   private void InitializeListenerWindow()
   {
@@ -110,53 +211,40 @@ public sealed class ClipboardHistoryService : IDisposable
 
       _ = WpfApplication.Current.Dispatcher.BeginInvoke(async () =>
       {
-        // Selected-text probing handles the clipboard on its own STA thread.
-        // Do not repeat its potentially slow OLE read on the UI thread.
         if (_disposed || Volatile.Read(ref _suppressTrackingDepth) > 0)
           return;
 
         var text = await ClipboardThread.TryGetTextAsync();
-        if (string.IsNullOrWhiteSpace(text))
-          return;
-
-        if (text.Length > MaxTextLength)
-          text = text[..MaxTextLength];
-
-        if (Volatile.Read(ref _suppressTrackingDepth) > 0)
-          return;
-
-        // 线程安全地读取并清除抑制标记
-        var suppress = Interlocked.Exchange(ref _suppressTextOnce, null);
-        if (suppress is not null && string.Equals(text, suppress, StringComparison.Ordinal))
+        if (!string.IsNullOrWhiteSpace(text))
         {
+          if (text.Length > MaxTextLength)
+            text = text[..MaxTextLength];
+
+          if (Volatile.Read(ref _suppressTrackingDepth) > 0)
+            return;
+
+          var suppress = Interlocked.Exchange(ref _suppressTextOnce, null);
+          if (suppress is not null && string.Equals(text, suppress, StringComparison.Ordinal))
+            return;
+
+          AddTextEntry(text);
           return;
         }
 
-        AddToHistory(text);
+        var image = await ClipboardThread.TryGetImagePngAsync();
+        if (image is null || Volatile.Read(ref _suppressTrackingDepth) > 0)
+          return;
+
+        var hash = ComputeImageHash(image.Value.PngBytes);
+        var suppressImage = Interlocked.Exchange(ref _suppressImageHashOnce, null);
+        if (suppressImage is not null && string.Equals(hash, suppressImage, StringComparison.Ordinal))
+          return;
+
+        AddImageEntry(image.Value.PngBytes, image.Value.Width, image.Value.Height);
       });
     }
 
     return IntPtr.Zero;
-  }
-
-  private void AddToHistory(string text)
-  {
-    var changed = false;
-    lock (_lock)
-    {
-      if (_recent.Count > 0 && string.Equals(_recent[0], text, StringComparison.Ordinal))
-        return;
-
-      _recent.RemoveAll(s => string.Equals(s, text, StringComparison.Ordinal));
-      _recent.Insert(0, text);
-      if (_recent.Count > _maxItems)
-        _recent.RemoveRange(_maxItems, _recent.Count - _maxItems);
-
-      changed = true;
-    }
-
-    if (changed)
-      HistoryChanged?.Invoke(this, EventArgs.Empty);
   }
 
   private void ReleaseTrackingSuppression()

@@ -34,6 +34,11 @@ public sealed partial class LookupBubbleWindow : Window
   private static readonly System.Windows.Media.Color DockErrorColor = System.Windows.Media.Color.FromRgb(0x2A, 0x14, 0x17);
   private static readonly WpfBrush CopyIdleBrush = CreateFrozenBrush(0xFF, 0xD1, 0xD5, 0xDB);
   private static readonly WpfBrush CopySuccessBrush = CreateFrozenBrush(0xFF, 0x6E, 0xE7, 0xB7);
+  private static readonly WpfBrush CurrencyActiveBg = CreateFrozenBrush(0xFF, 0x00, 0x67, 0xC0);
+  private static readonly WpfBrush CurrencyActiveFg = CreateFrozenBrush(0xFF, 0xFF, 0xFF, 0xFF);
+  private static readonly WpfBrush CurrencyIdleBg = CreateFrozenBrush(0x18, 0x80, 0x80, 0x80);
+  private static readonly WpfBrush CurrencyIdleFg = CreateFrozenBrush(0xFF, 0x00, 0x67, 0xC0);
+  private static readonly string[] QuickCurrencyCodes = ["CNY", "USD", "EUR", "JPY"];
 
   private static WpfBrush CreateFrozenBrush(byte a, byte r, byte g, byte b)
   {
@@ -90,6 +95,7 @@ public sealed partial class LookupBubbleWindow : Window
   internal event EventHandler? RetryRequested;
   internal event Action<Task<bool>>? VoiceHoldStarted;
   internal event Action<Task<bool>>? VoiceRetryHoldStarted;
+  internal event Action<string>? CurrencySwitchRequested;
 
   internal LookupBubbleWindow(LookupSettings settings, BubbleSettings? appearance, Func<IntPtr>? getForegroundWindow = null)
   {
@@ -384,7 +390,8 @@ public sealed partial class LookupBubbleWindow : Window
   private void Refresh()
   {
     var hasVoiceTranscript = !string.IsNullOrWhiteSpace(_voiceTranscript);
-    var hasDetails = !_supplementing && (hasVoiceTranscript || _answer.Details.Length > 0 ||
+    var hasCurrency = _answer.Currency is not null;
+    var hasDetails = !_supplementing && (hasVoiceTranscript || hasCurrency || _answer.Details.Length > 0 ||
       _answer.Sources is { Count: > 0 } || _answer.Summary.Length > 55);
     var showingDetails = hasDetails && _expanded;
     if (Summary.Text != _answer.Summary)
@@ -402,6 +409,7 @@ public sealed partial class LookupBubbleWindow : Window
     if (DetailsText.Text != _answer.Details)
       DetailsText.Text = _answer.Details;
     DetailsText.Visibility = _answer.Details.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    UpdateCurrencySwitchChips();
     if (!ReferenceEquals(SourceList.ItemsSource, _answer.Sources))
       SourceList.ItemsSource = _answer.Sources;
     DetailsPanel.Visibility = showingDetails ? Visibility.Visible : Visibility.Collapsed;
@@ -501,7 +509,8 @@ public sealed partial class LookupBubbleWindow : Window
 
   private static bool SameAnswer(LookupAnswer a, LookupAnswer b)
   {
-    if (a.Summary != b.Summary || a.Details != b.Details || a.CurrencyConverted != b.CurrencyConverted)
+    if (a.Summary != b.Summary || a.Details != b.Details || a.CurrencyConverted != b.CurrencyConverted ||
+        a.Currency?.TargetCurrency != b.Currency?.TargetCurrency || a.Currency?.OriginalAmount != b.Currency?.OriginalAmount)
       return false;
 
     var left = a.Sources;
@@ -896,5 +905,58 @@ public sealed partial class LookupBubbleWindow : Window
     }
   }
 
+  private void UpdateCurrencySwitchChips()
+  {
+    if (_answer.Currency is not { } ctx)
+    {
+      CurrencySwitchPanel.Visibility = Visibility.Collapsed;
+      CurrencySwitchList.ItemsSource = null;
+      return;
+    }
+
+    var codes = new List<string>(5);
+    foreach (var code in QuickCurrencyCodes)
+    {
+      if (!string.Equals(code, ctx.OriginalAmount.Code, StringComparison.OrdinalIgnoreCase))
+        codes.Add(code);
+    }
+
+    if (!codes.Contains(ctx.TargetCurrency, StringComparer.OrdinalIgnoreCase) &&
+        !string.Equals(ctx.TargetCurrency, ctx.OriginalAmount.Code, StringComparison.OrdinalIgnoreCase))
+    {
+      codes.Insert(0, ctx.TargetCurrency);
+    }
+
+    if (codes.Count == 0)
+    {
+      CurrencySwitchPanel.Visibility = Visibility.Collapsed;
+      CurrencySwitchList.ItemsSource = null;
+      return;
+    }
+
+    var chinese = LocalizationService.Instance.CurrentLanguage == "zh-CN";
+    var chips = codes.Select(code =>
+    {
+      var active = string.Equals(code, ctx.TargetCurrency, StringComparison.OrdinalIgnoreCase);
+      var label = chinese ? $"{code} {LookupCurrency.GetName(code, true)}" : code;
+      return new CurrencySwitchChip(
+        code,
+        label,
+        active ? CurrencyActiveBg : CurrencyIdleBg,
+        active ? CurrencyActiveFg : CurrencyIdleFg,
+        !active && !_queryRunning);
+    }).ToArray();
+
+    CurrencySwitchList.ItemsSource = chips;
+    CurrencySwitchPanel.Visibility = Visibility.Visible;
+  }
+
+  private void CurrencyChip_Click(object sender, RoutedEventArgs e)
+  {
+    if (sender is WpfButton { Tag: string code } && !_queryRunning)
+      CurrencySwitchRequested?.Invoke(code);
+  }
+
   private sealed record SelectionPreviewRow(LookupInput Input, BitmapSource? Thumbnail, string? Text);
+  private sealed record CurrencySwitchChip(string Code, string Label, WpfBrush Background, WpfBrush Foreground, bool IsInteractive);
 }

@@ -236,6 +236,7 @@ Paste history preview</sys:String>
 
   <sys:String x:Key="Screenshot_Pin">贴图</sys:String>
   <sys:String x:Key="Screenshot_Copy">复制</sys:String>
+  <sys:String x:Key="Screenshot_Ocr">提字</sys:String>
   <sys:String x:Key="Screenshot_Save">保存</sys:String>
   <sys:String x:Key="Screenshot_Long">长截图</sys:String>
   <sys:String x:Key="Screenshot_Gif">GIF</sys:String>
@@ -272,10 +273,15 @@ Paste history preview</sys:String>
   <sys:String x:Key="ScreenshotOverlay_Hint">拖拽截图，Enter 复制，鼠标中键贴图，Esc 取消。</sys:String>
   <sys:String x:Key="Screenshot_FreeformHint">按住鼠标左键绘制区域，松开完成。按 Esc 取消。</sys:String>
   <sys:String x:Key="Screenshot_Status_Copied">已复制。</sys:String>
+  <sys:String x:Key="Screenshot_Status_OcrRunning">正在识别文字...</sys:String>
+  <sys:String x:Key="Screenshot_Status_OcrCopied">已提取文字并复制。</sys:String>
+  <sys:String x:Key="Screenshot_Status_OcrEmpty">未识别到文字。</sys:String>
+  <sys:String x:Key="Screenshot_Status_OcrFailed">文字识别失败。</sys:String>
   <sys:String x:Key="Screenshot_Status_SavedTo">已保存到：{0}</sys:String>
   <sys:String x:Key="Screenshot_Status_Pinned">已贴到屏幕。</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Pin">将选区贴到屏幕</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Copy">复制选区到剪贴板</sys:String>
+  <sys:String x:Key="Screenshot_Tooltip_Ocr">识别选区文字并直接复制到剪贴板</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Save">将选区保存到文件</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Long">固定选框，手动滚动并拼接长截图</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Gif">固定选框并录制区域 GIF 动图</sys:String>
@@ -382,6 +388,8 @@ Paste history preview</sys:String>
   <sys:String x:Key="Lookup_Latency_MultiRegion">多个选区</sys:String>
   <sys:String x:Key="Lookup_Latency_NoSamples">暂无样本</sys:String>
   <sys:String x:Key="Lookup_Latency_RowFormat">{0}：{1} 次 | 均值 {2:F0} ms | 最近 {3} ms | ≤2s 达标 {4:F1}%</sys:String>
+  <sys:String x:Key="Lookup_SwitchCurrency">切换币种</sys:String>
+  <sys:String x:Key="PasteHistory_ImageLabel">图片 {0} × {1}</sys:String>
 
   <sys:String x:Key="Update_Title">应用更新</sys:String>
   <sys:String x:Key="Update_Automatic">启动后及每 6 小时自动检查更新</sys:String>
