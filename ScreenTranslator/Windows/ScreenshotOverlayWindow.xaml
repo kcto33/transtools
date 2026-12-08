@@ -1,6 +1,7 @@
 <Window x:Class="ScreenTranslator.Windows.ScreenshotOverlayWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="{DynamicResource TrayMenu_Screenshot}"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -8,6 +9,12 @@
         ShowInTaskbar="False"
         ResizeMode="NoResize"
         Focusable="True">
+  <Window.InputBindings>
+    <KeyBinding Command="ApplicationCommands.Undo" Gesture="CTRL+Z" />
+  </Window.InputBindings>
+  <Window.CommandBindings>
+    <CommandBinding Command="ApplicationCommands.Undo" CanExecute="UndoAnnotation_CanExecute" Executed="UndoAnnotation_Executed" />
+  </Window.CommandBindings>
   <Window.Resources>
     <Style x:Key="ToolbarButton" TargetType="Button">
       <Setter Property="Background" Value="Transparent" />
@@ -189,6 +196,7 @@
           <Button x:Name="BtnGif" Content="{DynamicResource Screenshot_Gif}" Style="{StaticResource ToolbarButton}" Click="BtnGif_Click" ToolTip="{DynamicResource Screenshot_Tooltip_Gif}" />
           <Button x:Name="BtnRedraw" Content="{DynamicResource Screenshot_Redraw}" Style="{StaticResource ToolbarButton}" Click="BtnRedraw_Click" ToolTip="{DynamicResource Screenshot_Tooltip_Redraw}" />
           <Button x:Name="BtnPin" Content="{DynamicResource Screenshot_Pin}" Style="{StaticResource ToolbarButton}" Click="BtnPin_Click" ToolTip="{DynamicResource Screenshot_Tooltip_Pin}" />
+          <Button x:Name="BtnMove" Content="{DynamicResource Screenshot_Move}" Style="{StaticResource ToolbarButton}" Click="BtnMove_Click" ToolTip="{DynamicResource Screenshot_Tooltip_Move}" />
           <Button x:Name="BtnBrush" Content="{DynamicResource Screenshot_Annotate_Brush}" Style="{StaticResource ToolbarButton}" Click="BtnBrush_Click" ToolTip="{DynamicResource Screenshot_Tooltip_Annotate_Brush}" />
           <Button x:Name="BtnText" Content="{DynamicResource Screenshot_Annotate_Text}" Style="{StaticResource ToolbarButton}" Click="BtnText_Click" ToolTip="{DynamicResource Screenshot_Tooltip_Annotate_Text}" />
           <Button x:Name="BtnRectangle" Content="{DynamicResource Screenshot_Annotate_Rectangle}" Style="{StaticResource ToolbarButton}" Click="BtnRectangle_Click" ToolTip="{DynamicResource Screenshot_Tooltip_Annotate_Rectangle}" />
@@ -219,7 +227,7 @@
           </StackPanel>
           <Border Width="1" Margin="4,2" Background="#66FFFFFF" />
           <Button x:Name="BtnMosaic" Content="{DynamicResource Screenshot_Annotate_Mosaic}" Style="{StaticResource ToolbarButton}" Click="BtnMosaic_Click" ToolTip="{DynamicResource Screenshot_Tooltip_Annotate_Mosaic}" />
-          <Button x:Name="BtnUndo" Content="{DynamicResource Screenshot_Annotate_Undo}" Style="{StaticResource ToolbarButton}" Click="BtnUndo_Click" ToolTip="{DynamicResource Screenshot_Tooltip_Annotate_Undo}" />
+          <Button x:Name="BtnUndo" Content="{DynamicResource Screenshot_Annotate_Undo}" Style="{StaticResource ToolbarButton}" Command="ApplicationCommands.Undo" ToolTip="{DynamicResource Screenshot_Tooltip_Annotate_Undo}" />
           <Button x:Name="BtnCancel" Content="{DynamicResource Screenshot_Cancel}" Style="{StaticResource ToolbarButton}" Click="BtnCancel_Click" ToolTip="{DynamicResource Screenshot_Tooltip_Cancel}" />
         </StackPanel>
       </Border>

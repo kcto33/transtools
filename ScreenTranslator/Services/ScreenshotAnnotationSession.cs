@@ -30,9 +30,9 @@ public sealed class ScreenshotAnnotationSession
     EditMask.Freeze();
   }
 
-  public Size CanvasSize { get; }
+  public Size CanvasSize { get; private set; }
 
-  public Geometry EditMask { get; }
+  public Geometry EditMask { get; private set; }
 
   public ScreenshotAnnotationTool ActiveTool { get; private set; }
 
@@ -228,6 +228,34 @@ public sealed class ScreenshotAnnotationSession
   public void ClearAnnotations()
   {
     _operations.Clear();
+  }
+
+  internal void ResizeCanvas(Size canvasSize, Vector annotationOffset)
+  {
+    if (CanvasSize == canvasSize && annotationOffset == new Vector())
+    {
+      return;
+    }
+
+    var editMask = new System.Windows.Media.RectangleGeometry(new Rect(canvasSize));
+    editMask.Freeze();
+    CanvasSize = canvasSize;
+    EditMask = editMask;
+
+    // Keep complete operations so shrinking and expanding the crop is reversible.
+    for (var index = 0; index < _operations.Count; index++)
+    {
+      var operation = annotationOffset == new Vector()
+        ? _operations[index]
+        : MoveOperation(_operations[index], annotationOffset);
+      _operations[index] = operation switch
+      {
+        RectangleAnnotationOperation rectangle => rectangle with { ClipMask = editMask },
+        ArrowAnnotationOperation arrow => arrow with { ClipMask = editMask },
+        TextAnnotationOperation text => text with { ClipMask = editMask },
+        _ => operation,
+      };
+    }
   }
 
   private bool ContainsPoint(ScreenshotAnnotationOperation operation, Point point, double hitTolerance)

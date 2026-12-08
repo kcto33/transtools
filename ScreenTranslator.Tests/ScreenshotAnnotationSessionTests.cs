@@ -116,6 +116,53 @@ public sealed class ScreenshotAnnotationSessionTests
   }
 
   [Fact]
+  public void ResizeCanvas_Preserves_All_Annotation_Types_And_Updates_Coordinates_And_Clips()
+  {
+    var session = new ScreenshotAnnotationSession(new Size(120, 80), new RectangleGeometry(new Rect(0, 0, 120, 80)));
+    session.SetActiveTool(ScreenshotAnnotationTool.Brush);
+    session.CommitStroke([new Point(10, 10), new Point(30, 20)], Colors.Red, 4);
+    session.SetActiveTool(ScreenshotAnnotationTool.Mosaic);
+    session.CommitStroke([new Point(40, 10), new Point(60, 20)], Colors.Transparent, 12);
+    session.CommitRectangle(new Rect(20, 30, 40, 20), Colors.Yellow, 3);
+    session.CommitArrow(new Point(70, 30), new Point(100, 50), Colors.White, 5);
+    session.CommitText(new Point(10, 55), "Label", Colors.Orange, 18);
+    session.SetAnnotationColor(Colors.MediumPurple);
+    session.SetAnnotationSize(7);
+
+    session.ResizeCanvas(new Size(150, 100), new Vector(20, 10));
+
+    Assert.Equal(5, session.Operations.Count);
+    var brush = Assert.IsType<BrushStrokeAnnotationOperation>(session.Operations[0]);
+    var mosaic = Assert.IsType<BrushStrokeAnnotationOperation>(session.Operations[1]);
+    var rectangle = Assert.IsType<RectangleAnnotationOperation>(session.Operations[2]);
+    var arrow = Assert.IsType<ArrowAnnotationOperation>(session.Operations[3]);
+    var text = Assert.IsType<TextAnnotationOperation>(session.Operations[4]);
+    Assert.Equal(new Point(30, 20), brush.Segments[0][0]);
+    Assert.Equal(4, brush.StrokeThickness);
+    Assert.Equal(Colors.Red, brush.Color);
+    Assert.Equal(new Point(60, 20), mosaic.Segments[0][0]);
+    Assert.True(mosaic.IsMosaic);
+    Assert.Equal(new Rect(40, 40, 40, 20), rectangle.Bounds);
+    Assert.Equal(new Point(90, 40), arrow.StartPoint);
+    Assert.Equal(new Point(120, 60), arrow.EndPoint);
+    Assert.Equal(new Point(30, 65), text.Location);
+    Assert.Equal(18, text.FontSize);
+    Assert.Same(session.EditMask, rectangle.ClipMask);
+    Assert.Same(session.EditMask, arrow.ClipMask);
+    Assert.Same(session.EditMask, text.ClipMask);
+    Assert.True(session.EditMask.FillContains(new Point(140, 90)));
+    Assert.False(session.EditMask.FillContains(new Point(151, 101)));
+    Assert.True(session.EditMask.IsFrozen);
+    Assert.Equal(new Size(150, 100), session.CanvasSize);
+    Assert.Equal(ScreenshotAnnotationTool.Mosaic, session.ActiveTool);
+    Assert.Equal(Colors.MediumPurple, session.CurrentColor);
+    Assert.Equal(7, session.CurrentSize);
+    Assert.True(session.Undo());
+    Assert.Equal(4, session.Operations.Count);
+    Assert.IsType<ArrowAnnotationOperation>(session.Operations[^1]);
+  }
+
+  [Fact]
   public void CommitStroke_Preserves_Separate_Segments_Across_Masked_Gaps()
   {
     var session = new ScreenshotAnnotationSession(

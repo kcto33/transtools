@@ -541,7 +541,14 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
     SetActiveAnnotationTool(ScreenshotAnnotationTool.Mosaic);
   }
 
-  private void BtnUndo_Click(object sender, RoutedEventArgs e)
+  private void UndoAnnotation_CanExecute(object sender, CanExecuteRoutedEventArgs e)
+  {
+    e.CanExecute = _isEditMode && !_isAnnotating && !_isDraggingAnnotation &&
+                   !IsDescendant(AnnotationTextBox, e.OriginalSource as DependencyObject) && _annotationSession?.Operations.Count > 0;
+    e.Handled = true;
+  }
+
+  private void UndoAnnotation_Executed(object sender, ExecutedRoutedEventArgs e)
   {
     if (_annotationSession?.Undo() == true)
     {
@@ -549,6 +556,8 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
       RefreshSelectedImagePreview();
       UpdateAnnotationToolbarState();
     }
+
+    e.Handled = true;
   }
 
   private void BtnClear_Click(object sender, RoutedEventArgs e)

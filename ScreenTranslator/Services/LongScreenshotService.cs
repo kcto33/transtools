@@ -9,6 +9,7 @@ using ScreenTranslator.Models;
 
 using WinRect = System.Drawing.Rectangle;
 using WpfScaleTransform = System.Windows.Media.ScaleTransform;
+using GrayFrame = ScreenTranslator.Services.LongScreenshotFrameMatcher.Frame;
 
 namespace ScreenTranslator.Services;
 
@@ -80,14 +81,11 @@ public sealed class LongScreenshotService
 
 public sealed class LongScreenshotSession : IDisposable
 {
-  private const int MaxConsecutiveSkips = 5;
-  private const double MatchThresholdPercent = 8.0;
-  private const int SampleStride = 4;
   private const int MinOverlapPx = 32;
   private const double MinOverlapRatio = 0.2;
   // Allow very high overlap to support small manual scroll steps.
   // A lower ceiling (e.g. 85%) can force duplicated content seams.
-  private const double MaxOverlapRatio = 0.97;
+  private const double MaxOverlapRatio = 1.0;
 
   private readonly object _syncRoot = new();
   private readonly LongScreenshotSettings _rawSettings;
@@ -108,11 +106,14 @@ public sealed class LongScreenshotSession : IDisposable
   private int _noChangeCount;
   private int _skipCount;
   private double _lastMad;
+  private long _noChangeStartedAt;
+  private int _fixedLeftPx;
+  private int _fixedRightPx;
 
   private long _scrollAttempts;
   private long _processedScrollAttempts;
+  private long _lastScrollAttemptAt;
 
-  private Bitmap? _previousAcceptedBitmap;
   private GrayFrame? _previousAcceptedGray;
   private GrayFrame? _previousCapturedGray;
   private bool _autoScrollEnabled;
@@ -209,6 +210,7 @@ public sealed class LongScreenshotSession : IDisposable
 
   public void NotifyScrollAttempt()
   {
+    Volatile.Write(ref _lastScrollAttemptAt, Environment.TickCount64);
     Interlocked.Increment(ref _scrollAttempts);
   }
 
@@ -216,6 +218,11 @@ public sealed class LongScreenshotSession : IDisposable
   {
     lock (_syncRoot)
     {
+      if (_region != region)
+      {
+        _fixedLeftPx = 0;
+        _fixedRightPx = 0;
+      }
       _region = region;
     }
   }
@@ -312,8 +319,6 @@ public sealed class LongScreenshotSession : IDisposable
       }
 
       _segments.Clear();
-      _previousAcceptedBitmap?.Dispose();
-      _previousAcceptedBitmap = null;
       _pendingFrame?.Dispose();
       _pendingFrame = null;
     }
@@ -324,9 +329,127 @@ public sealed class LongScreenshotSession : IDisposable
     return Math.Max(scrollAttempts, processedScrollAttempts);
   }
 
-  internal static bool ShouldAutoStopForNoChange(int noChangeCount, int noChangeRequired, int acceptedFrames)
+  internal static int GetScrollSettleDelayMs(long lastScrollAt, long now, int frameIntervalMs)
   {
-    return acceptedFrames > 1 && noChangeCount >= noChangeRequired;
+    var settleMs = Math.Clamp(frameIntervalMs, 100, 350);
+    return (int)Math.Clamp(settleMs - (now - lastScrollAt), 0, settleMs);
+  }
+
+  internal static bool ShouldAutoStopForNoChange(
+    int noChangeCount,
+    int noChangeRequired,
+    int acceptedFrames,
+    bool isAutoScrolling = true,
+    long unchangedDurationMs = long.MaxValue,
+    bool hasScrollableContent = true)
+  {
+    if (!isAutoScrolling || acceptedFrames < 1 || !hasScrollableContent)
+      return false;
+
+    return acceptedFrames == 1
+      ? noChangeCount >= noChangeRequired * 2 && unchangedDurationMs >= 5000
+      : noChangeCount >= noChangeRequired && unchangedDurationMs >= 2000;
+  }
+
+  internal void InitializeBaseline(Bitmap frame)
+  {
+    var gray = LongScreenshotFrameMatcher.Read(frame);
+    lock (_syncRoot)
+    {
+      _segments.Add((Bitmap)frame.Clone());
+      _previousAcceptedGray = gray;
+      _previousCapturedGray = _previousAcceptedGray;
+      _capturedFrames = 1;
+      _acceptedFrames = 1;
+      _totalHeight = frame.Height;
+      _noChangeCount = 0;
+      _skipCount = 0;
+      _lastMad = 0;
+      RunState = LongScreenshotRunState.Running;
+      _processedScrollAttempts = PrimeProcessedScrollAttemptsAfterBaseline(
+        Interlocked.Read(ref _scrollAttempts), _processedScrollAttempts);
+      RaiseProgressLocked("LongScreenshot_Status_Running", frame);
+    }
+  }
+
+  internal LongScreenshotStopReason? ProcessCapturedFrame(Bitmap frame, bool isAutoScrolling, CancellationToken ct = default)
+  {
+    ct.ThrowIfCancellationRequested();
+    var current = LongScreenshotFrameMatcher.Read(frame);
+    GrayFrame? previousAccepted;
+    GrayFrame? previousCaptured;
+    WinRect region;
+    int fixedLeftPx;
+    int fixedRightPx;
+    lock (_syncRoot)
+    {
+      if (_disposed || RunState != LongScreenshotRunState.Running || _stopRequested)
+        return null;
+      previousAccepted = _previousAcceptedGray;
+      previousCaptured = _previousCapturedGray;
+      region = _region;
+      fixedLeftPx = _fixedLeftPx;
+      fixedRightPx = _fixedRightPx;
+    }
+
+    // Keep the expensive search outside the session lock so Pause/Stop remain responsive.
+    var difference = previousCaptured is null ? 100 : LongScreenshotFrameMatcher.CalculateDifference(previousCaptured, current);
+    var noChangeThreshold = Math.Clamp(_rawSettings.NoChangeDiffThresholdPercent, 0.1, 10.0);
+    var overlap = difference > noChangeThreshold && previousAccepted is not null
+      ? LongScreenshotFrameMatcher.Match(previousAccepted, current, ct, fixedLeftPx, fixedRightPx)
+      : null;
+    lock (_syncRoot)
+    {
+      if (_disposed || RunState != LongScreenshotRunState.Running || _stopRequested || region != _region ||
+          !ReferenceEquals(previousAccepted, _previousAcceptedGray))
+        return null;
+
+      _capturedFrames++;
+      _lastMad = difference;
+      _previousCapturedGray = current;
+      if (_lastMad <= noChangeThreshold)
+      {
+        if (_noChangeCount == 0) _noChangeStartedAt = Environment.TickCount64;
+        _noChangeCount++;
+        var shouldStop = ShouldAutoStopForNoChange(_noChangeCount,
+          Math.Clamp(_rawSettings.NoChangeConsecutiveCount, 2, 10), _acceptedFrames,
+          isAutoScrolling, Environment.TickCount64 - _noChangeStartedAt,
+          LongScreenshotFrameMatcher.HasScrollableContent(current, _fixedLeftPx, _fixedRightPx));
+        RaiseProgressLocked(shouldStop ? "LongScreenshot_Status_AutoStopNoChange" : "LongScreenshot_Status_WaitingForScroll", frame);
+        return shouldStop ? LongScreenshotStopReason.AutoReachedBottom : null;
+      }
+
+      _noChangeCount = 0;
+      if (overlap is null)
+        return LongScreenshotStopReason.Error;
+
+      _lastMad = overlap.MadPercent;
+      if (!overlap.IsMatch)
+      {
+        _skipCount++;
+        _pendingFrame?.Dispose();
+        _pendingFrame = (Bitmap)frame.Clone();
+        _pendingGray = current;
+        _pendingMad = overlap.MadPercent;
+        _autoScrollEnabled = false;
+        AddMarkerLocked(LongScreenshotMarkerStatus.Failed, overlap.MadPercent);
+        RunState = LongScreenshotRunState.PendingFix;
+        RaiseProgressLocked("LongScreenshot_Status_PendingFix", frame);
+        return null;
+      }
+
+      _skipCount = 0;
+      if (overlap.FixedLeftPx > _fixedLeftPx || overlap.FixedRightPx > _fixedRightPx)
+      {
+        _fixedLeftPx = Math.Max(_fixedLeftPx, overlap.FixedLeftPx);
+        _fixedRightPx = Math.Max(_fixedRightPx, overlap.FixedRightPx);
+        foreach (var segment in _segments.Skip(1))
+          LongScreenshotFrameMatcher.RemoveRepeatedSidebars(segment, frame, _fixedLeftPx, _fixedRightPx);
+      }
+      TryAppendFrameLocked(frame, current, overlap.OverlapPx, LongScreenshotMarkerStatus.Matched, overlap.MadPercent);
+      RaiseProgressLocked("LongScreenshot_Status_FrameAdded", frame);
+      return null;
+    }
   }
 
   private async Task CaptureLoopAsync(CancellationToken ct)
@@ -335,8 +458,6 @@ public sealed class LongScreenshotSession : IDisposable
     var frameIntervalMs = Math.Clamp(_rawSettings.FrameIntervalMs, 100, 2000);
     var maxFrames = Math.Clamp(_rawSettings.MaxFrames, 20, 500);
     var maxHeight = Math.Clamp(_rawSettings.MaxTotalHeightPx, 5000, 200000);
-    var noChangeThreshold = Math.Clamp(_rawSettings.NoChangeDiffThresholdPercent, 0.1, 10.0);
-    var noChangeRequired = Math.Clamp(_rawSettings.NoChangeConsecutiveCount, 2, 10);
 
     LongScreenshotStopReason stopReason;
 
@@ -369,25 +490,7 @@ public sealed class LongScreenshotSession : IDisposable
         return;
       }
 
-      lock (_syncRoot)
-      {
-        _segments.Add(firstFrame);
-        _previousAcceptedBitmap = (Bitmap)firstFrame.Clone();
-        _previousAcceptedGray = BuildGrayFrame(_previousAcceptedBitmap, SampleStride);
-        _previousCapturedGray = BuildGrayFrame(firstFrame, SampleStride);
-
-        _capturedFrames = 1;
-        _acceptedFrames = 1;
-        _totalHeight = firstFrame.Height;
-        _noChangeCount = 0;
-        _skipCount = 0;
-        _lastMad = 0;
-        _processedScrollAttempts = PrimeProcessedScrollAttemptsAfterBaseline(
-          Interlocked.Read(ref _scrollAttempts),
-          _processedScrollAttempts);
-
-        RaiseProgressLocked("LongScreenshot_Status_Running", firstFrame);
-      }
+      using (firstFrame) { InitializeBaseline(firstFrame); }
 
       stopReason = LongScreenshotStopReason.CompletedByUser;
 
@@ -446,7 +549,7 @@ public sealed class LongScreenshotSession : IDisposable
         if (isAutoScroll)
         {
           SendAutoScrollInput(scrollTarget, wheelNotches);
-          Interlocked.Increment(ref _scrollAttempts);
+          NotifyScrollAttempt();
         }
 
         await Task.Delay(frameIntervalMs, ct);
@@ -456,10 +559,27 @@ public sealed class LongScreenshotSession : IDisposable
           continue;
         }
 
+        // A wheel event can arrive just before this polling interval ends.
+        // Wait from the actual input time so browser smooth scrolling settles,
+        // rather than accepting an intermediate position and losing overlap.
+        var settleDelay = GetScrollSettleDelayMs(Volatile.Read(ref _lastScrollAttemptAt), Environment.TickCount64, frameIntervalMs);
+        while (settleDelay > 0)
+        {
+          await Task.Delay(settleDelay, ct);
+          lock (_syncRoot)
+          {
+            if (_stopRequested || RunState != LongScreenshotRunState.Running)
+              break;
+          }
+          settleDelay = GetScrollSettleDelayMs(Volatile.Read(ref _lastScrollAttemptAt), Environment.TickCount64, frameIntervalMs);
+        }
+
         _processedScrollAttempts = Interlocked.Read(ref _scrollAttempts);
 
         lock (_syncRoot)
         {
+          if (_stopRequested || RunState != LongScreenshotRunState.Running)
+            continue;
           captureRegion = _region;
         }
 
@@ -470,71 +590,10 @@ public sealed class LongScreenshotSession : IDisposable
           break;
         }
 
-        var currentGray = BuildGrayFrame(currentFrame, SampleStride);
-
-        shouldStopLoop = false;
-        lock (_syncRoot)
+        var frameStopReason = ProcessCapturedFrame(currentFrame, isAutoScroll, ct);
+        if (frameStopReason is not null)
         {
-          _capturedFrames++;
-
-          var prevCaptured = _previousCapturedGray;
-          if (prevCaptured is not null)
-          {
-            _lastMad = CalculateBottomStripMad(prevCaptured, currentGray);
-            _noChangeCount = _lastMad <= noChangeThreshold ? _noChangeCount + 1 : 0;
-          }
-
-          _previousCapturedGray = currentGray;
-
-          if (ShouldAutoStopForNoChange(_noChangeCount, noChangeRequired, _acceptedFrames))
-          {
-            RaiseProgressLocked("LongScreenshot_Status_AutoStopNoChange", currentFrame);
-            stopReason = LongScreenshotStopReason.AutoReachedBottom;
-            shouldStopLoop = true;
-          }
-          else if (_previousAcceptedGray is null)
-          {
-            stopReason = LongScreenshotStopReason.Error;
-            shouldStopLoop = true;
-          }
-          else
-          {
-            var overlap = FindBestOverlap(_previousAcceptedGray, currentGray, currentFrame.Height);
-            _lastMad = overlap.MadPercent;
-
-            if (!overlap.IsMatch)
-            {
-              _skipCount++;
-              _pendingFrame?.Dispose();
-              _pendingFrame = (Bitmap)currentFrame.Clone();
-              _pendingGray = currentGray;
-              _pendingMad = overlap.MadPercent;
-              AddMarkerLocked(LongScreenshotMarkerStatus.Failed, overlap.MadPercent);
-              RunState = LongScreenshotRunState.PendingFix;
-              RaiseProgressLocked("LongScreenshot_Status_PendingFix", currentFrame);
-
-              if (_skipCount > MaxConsecutiveSkips)
-              {
-                stopReason = LongScreenshotStopReason.TooManySkippedFrames;
-                shouldStopLoop = true;
-              }
-
-              if (!shouldStopLoop)
-              {
-                continue;
-              }
-            }
-            else
-            {
-              _skipCount = 0;
-              TryAppendFrameLocked(currentFrame, currentGray, overlap.OverlapPx, LongScreenshotMarkerStatus.Matched, overlap.MadPercent);
-              RaiseProgressLocked("LongScreenshot_Status_FrameAdded", currentFrame);
-            }
-          }
-        }
-
-        if (shouldStopLoop)
-        {
+          stopReason = frameStopReason.Value;
           break;
         }
       }
@@ -560,7 +619,7 @@ public sealed class LongScreenshotSession : IDisposable
     }
   }
 
-  private void FinishSession(LongScreenshotStopReason stopReason)
+  internal void FinishSession(LongScreenshotStopReason stopReason)
   {
     LongScreenshotResult result;
 
@@ -618,13 +677,12 @@ public sealed class LongScreenshotSession : IDisposable
 
     var appendRect = new WinRect(0, overlapPx, frame.Width, appendHeight);
     var appendedSegment = frame.Clone(appendRect, PixelFormat.Format32bppArgb);
+    LongScreenshotFrameMatcher.RemoveRepeatedSidebars(appendedSegment, frame, _fixedLeftPx, _fixedRightPx);
     _segments.Add(appendedSegment);
 
     _totalHeight += appendHeight;
     _acceptedFrames++;
 
-    _previousAcceptedBitmap?.Dispose();
-    _previousAcceptedBitmap = (Bitmap)frame.Clone();
     _previousAcceptedGray = frameGray;
 
     AddMarkerLocked(markerStatus, madPercent);
@@ -910,132 +968,4 @@ public sealed class LongScreenshotSession : IDisposable
     return transformed;
   }
 
-  private static GrayFrame BuildGrayFrame(Bitmap bitmap, int stride)
-  {
-    var sampledWidth = Math.Max(1, bitmap.Width / stride);
-    var sampledHeight = Math.Max(1, bitmap.Height / stride);
-    var data = new byte[sampledWidth * sampledHeight];
-
-    var lockRect = new WinRect(0, 0, bitmap.Width, bitmap.Height);
-    var bitmapData = bitmap.LockBits(lockRect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-    try
-    {
-      var strideBytes = Math.Abs(bitmapData.Stride);
-      var raw = new byte[strideBytes * bitmap.Height];
-      Marshal.Copy(bitmapData.Scan0, raw, 0, raw.Length);
-
-      for (var y = 0; y < sampledHeight; y++)
-      {
-        var srcY = Math.Min(bitmap.Height - 1, y * stride);
-        var srcRow = bitmapData.Stride > 0
-          ? srcY * strideBytes
-          : (bitmap.Height - 1 - srcY) * strideBytes;
-        for (var x = 0; x < sampledWidth; x++)
-        {
-          var srcX = Math.Min(bitmap.Width - 1, x * stride);
-          var offset = srcRow + (srcX * 4);
-          var b = raw[offset];
-          var g = raw[offset + 1];
-          var r = raw[offset + 2];
-          data[(y * sampledWidth) + x] = (byte)((77 * r + 150 * g + 29 * b) >> 8);
-        }
-      }
-    }
-    finally
-    {
-      bitmap.UnlockBits(bitmapData);
-    }
-
-    return new GrayFrame(sampledWidth, sampledHeight, data);
-  }
-
-  private static double CalculateBottomStripMad(GrayFrame previous, GrayFrame current)
-  {
-    var width = Math.Min(previous.Width, current.Width);
-    var height = Math.Min(previous.Height, current.Height);
-    if (width <= 0 || height <= 0)
-    {
-      return 100;
-    }
-
-    var stripHeight = Math.Min(96 / SampleStride, height / 4);
-    stripHeight = Math.Max(1, stripHeight);
-    var startA = previous.Height - stripHeight;
-    var startB = current.Height - stripHeight;
-
-    return CalculateMad(previous, startA, current, startB, stripHeight);
-  }
-
-  private static OverlapResult FindBestOverlap(GrayFrame previous, GrayFrame current, int currentFrameHeightPx)
-  {
-    var width = Math.Min(previous.Width, current.Width);
-    var maxOverlapPx = Math.Min((int)(currentFrameHeightPx * MaxOverlapRatio), currentFrameHeightPx - 1);
-    var minOverlapPx = Math.Max(MinOverlapPx, (int)(currentFrameHeightPx * MinOverlapRatio));
-    var minOverlap = Math.Max(1, minOverlapPx / SampleStride);
-    var maxOverlap = Math.Max(minOverlap, maxOverlapPx / SampleStride);
-
-    var bestMad = 100.0;
-    var bestOverlap = minOverlap;
-
-    for (var overlap = minOverlap; overlap <= maxOverlap; overlap++)
-    {
-      if (overlap >= previous.Height || overlap >= current.Height || width <= 0)
-      {
-        continue;
-      }
-
-      var startA = previous.Height - overlap;
-      var mad = CalculateMad(previous, startA, current, 0, overlap);
-      if (mad < bestMad)
-      {
-        bestMad = mad;
-        bestOverlap = overlap;
-      }
-    }
-
-    return new OverlapResult
-    {
-      IsMatch = bestMad <= MatchThresholdPercent,
-      OverlapPx = bestOverlap * SampleStride,
-      MadPercent = bestMad,
-    };
-  }
-
-  private static double CalculateMad(GrayFrame a, int startAY, GrayFrame b, int startBY, int rows)
-  {
-    var width = Math.Min(a.Width, b.Width);
-    if (width <= 0 || rows <= 0)
-    {
-      return 100;
-    }
-
-    long diff = 0;
-    long count = 0;
-    for (var y = 0; y < rows; y++)
-    {
-      var rowA = (startAY + y) * a.Width;
-      var rowB = (startBY + y) * b.Width;
-      for (var x = 0; x < width; x++)
-      {
-        diff += Math.Abs(a.Data[rowA + x] - b.Data[rowB + x]);
-        count++;
-      }
-    }
-
-    if (count == 0)
-    {
-      return 100;
-    }
-
-    return (diff * 100.0) / (count * 255.0);
-  }
-
-  private sealed record GrayFrame(int Width, int Height, byte[] Data);
-
-  private sealed class OverlapResult
-  {
-    public bool IsMatch { get; init; }
-    public int OverlapPx { get; init; }
-    public double MadPercent { get; init; }
-  }
 }

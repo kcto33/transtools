@@ -7,8 +7,11 @@ internal static class NativeMethods
   internal const int WH_MOUSE_LL = 14;
   internal const int WH_KEYBOARD_LL = 13;
   internal const int WM_LBUTTONDOWN = 0x0201;
+  internal const int WM_LBUTTONUP = 0x0202;
   internal const int WM_MBUTTONDOWN = 0x0207;
+  internal const int WM_MBUTTONUP = 0x0208;
   internal const int WM_RBUTTONDOWN = 0x0204;
+  internal const int WM_RBUTTONUP = 0x0205;
   internal const int WM_MOUSEWHEEL = 0x020A;
   internal const int WM_MOUSEHWHEEL = 0x020E;
 
@@ -156,6 +159,21 @@ internal static class NativeMethods
 
   [DllImport("user32.dll")]
   internal static extern IntPtr GetForegroundWindow();
+
+  [DllImport("user32.dll")]
+  internal static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+
+  [DllImport("user32.dll")]
+  internal static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+
+  internal delegate void WinEventProc(IntPtr hook, uint eventType, IntPtr hwnd, int objectId, int childId, uint threadId, uint eventTime);
+
+  [DllImport("user32.dll", SetLastError = true)]
+  internal static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr module, WinEventProc callback, uint processId, uint threadId, uint flags);
+
+  [DllImport("user32.dll")]
+  [return: MarshalAs(UnmanagedType.Bool)]
+  internal static extern bool UnhookWinEvent(IntPtr hook);
 
   // Windows 10 2004+ (build 19041): excludes window from screen capture.
   internal const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;

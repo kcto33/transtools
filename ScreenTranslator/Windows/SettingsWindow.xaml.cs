@@ -20,6 +20,19 @@ namespace ScreenTranslator.Windows;
 
 public partial class SettingsWindow : Window
 {
+  public static readonly DependencyProperty IsRecordingHotkeyProperty =
+    DependencyProperty.RegisterAttached(
+      "IsRecordingHotkey",
+      typeof(bool),
+      typeof(SettingsWindow),
+      new FrameworkPropertyMetadata(false));
+
+  public static bool GetIsRecordingHotkey(DependencyObject element) =>
+    (bool)element.GetValue(IsRecordingHotkeyProperty);
+
+  public static void SetIsRecordingHotkey(DependencyObject element, bool value) =>
+    element.SetValue(IsRecordingHotkeyProperty, value);
+
   private const string DefaultDisplayVersion = "1.0.0";
   private readonly SettingsService _settings;
   private readonly AutoStartService _autoStart = new();
@@ -37,6 +50,9 @@ public partial class SettingsWindow : Window
   private bool _clearYoudaoSecretRequested;
   private string? _existingKeyProtected;
   private string? _existingYoudaoSecretProtected;
+  private WpfTextBox? _recordingHotkeyBox;
+  private string? _recordingPreviousValue;
+  private bool _hotkeysSuspended;
 
   public System.Windows.Media.ImageSource? BrandIcon => AppIconService.TryGetBrandImage();
 
@@ -253,6 +269,22 @@ public partial class SettingsWindow : Window
 
   private void InitializeHotkeyCapture()
   {
+    SettingsTabs.SelectionChanged += (_, e) =>
+    {
+      if (ReferenceEquals(e.OriginalSource, SettingsTabs))
+        CancelHotkeyRecording();
+    };
+    PreviewMouseDown += (_, e) =>
+    {
+      if (_recordingHotkeyBox is not null &&
+          !IsDescendantOf(e.OriginalSource as DependencyObject, _recordingHotkeyBox))
+      {
+        CancelHotkeyRecording(clearFocus: true);
+      }
+    };
+    Deactivated += (_, _) => CancelHotkeyRecording();
+    Closed += (_, _) => CancelHotkeyRecording();
+
     foreach (var (box, _) in GetHotkeyFields())
       SetupHotkeyTextBox(box);
   }
@@ -267,37 +299,106 @@ public partial class SettingsWindow : Window
     (LookupVoiceHotkeyText, "Lookup_Config_VoiceHotkey"),
   ];
 
-  private void SetupHotkeyTextBox(System.Windows.Controls.TextBox textBox)
+  private void BeginHotkeyRecording(WpfTextBox textBox)
   {
-    var placeholder = LocalizationService.GetString("Settings_HotkeyPlaceholder", "Press key combination...");
-    
-    textBox.GotFocus += (_, _) =>
+    if (_recordingHotkeyBox == textBox)
     {
-      if (!textBox.Text.StartsWith("..."))
-      {
-        textBox.Tag = textBox.Text; // Store current value
-        textBox.Text = placeholder;
-      }
-      // Suspend global hotkeys while editing
+      textBox.Focus();
+      return;
+    }
+
+    CancelHotkeyRecording(clearFocus: false);
+
+    _recordingHotkeyBox = textBox;
+    _recordingPreviousValue = textBox.Text;
+    SetIsRecordingHotkey(textBox, true);
+    textBox.Text = LocalizationService.GetString("Settings_HotkeyPlaceholder", "Press key combination...");
+    textBox.Focus();
+    Keyboard.Focus(textBox);
+
+    if (!_hotkeysSuspended)
+    {
+      _hotkeysSuspended = true;
       _suspendHotkeys?.Invoke();
+    }
+  }
+
+  private void FinishHotkeyRecording(WpfTextBox textBox, string? newValue, bool clearFocus)
+  {
+    if (_recordingHotkeyBox != textBox)
+      return;
+
+    _recordingHotkeyBox = null;
+    var resolvedValue = newValue ?? _recordingPreviousValue;
+    _recordingPreviousValue = null;
+    SetIsRecordingHotkey(textBox, false);
+
+    if (resolvedValue is not null)
+      textBox.Text = resolvedValue;
+
+    if (_hotkeysSuspended)
+    {
+      _hotkeysSuspended = false;
+      _resumeHotkeys?.Invoke();
+    }
+
+    if (clearFocus && textBox.IsKeyboardFocused)
+      Keyboard.ClearFocus();
+  }
+
+  private void CancelHotkeyRecording(bool clearFocus = false)
+  {
+    if (_recordingHotkeyBox is WpfTextBox active)
+      FinishHotkeyRecording(active, newValue: null, clearFocus: clearFocus);
+  }
+
+  private static bool IsDescendantOf(DependencyObject? source, DependencyObject ancestor)
+  {
+    var current = source;
+    while (current is not null)
+    {
+      if (ReferenceEquals(current, ancestor))
+        return true;
+
+      current = current is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D
+        ? System.Windows.Media.VisualTreeHelper.GetParent(current)
+        : LogicalTreeHelper.GetParent(current);
+    }
+
+    return false;
+  }
+
+  private void SetupHotkeyTextBox(WpfTextBox textBox)
+  {
+    textBox.PreviewMouseLeftButtonDown += (_, e) =>
+    {
+      e.Handled = true;
+      BeginHotkeyRecording(textBox);
     };
 
-    textBox.LostFocus += (_, _) =>
+    textBox.LostKeyboardFocus += (_, _) =>
     {
-      _resumeHotkeys?.Invoke();
-      if (textBox.Text == placeholder && textBox.Tag is string oldValue)
-      {
-        textBox.Text = oldValue;
-      }
+      if (_recordingHotkeyBox == textBox)
+        CancelHotkeyRecording();
     };
 
     textBox.PreviewKeyDown += (_, e) =>
     {
-      e.Handled = true;
-
-      // Get modifiers
-      var modifiers = Keyboard.Modifiers;
       var key = e.Key == Key.System ? e.SystemKey : e.Key;
+
+      // Require an explicit user action (click, or Enter/Space while focused) before recording,
+      // so tab switches or Tab-key navigation never auto-arm hotkey capture.
+      if (_recordingHotkeyBox != textBox)
+      {
+        if ((key == Key.Enter || key == Key.Space) && Keyboard.Modifiers == ModifierKeys.None)
+        {
+          e.Handled = true;
+          BeginHotkeyRecording(textBox);
+        }
+        return;
+      }
+
+      e.Handled = true;
 
       // Ignore modifier-only keys
       if (key == Key.LeftCtrl || key == Key.RightCtrl ||
@@ -312,15 +413,12 @@ public partial class SettingsWindow : Window
       // ESC to cancel
       if (key == Key.Escape)
       {
-        if (textBox.Tag is string oldValue)
-        {
-          textBox.Text = oldValue;
-        }
-        Keyboard.ClearFocus();
+        CancelHotkeyRecording(clearFocus: true);
         return;
       }
 
       // Build hotkey string
+      var modifiers = Keyboard.Modifiers;
       var parts = new List<string>();
       
       if ((modifiers & ModifierKeys.Control) != 0)
@@ -352,6 +450,7 @@ public partial class SettingsWindow : Window
       var conflictWith = CheckInternalHotkeyConflict(textBox, newHotkey);
       if (!string.IsNullOrEmpty(conflictWith))
       {
+        CancelHotkeyRecording(clearFocus: true);
         System.Windows.MessageBox.Show(
           string.Format(LocalizationService.GetString("Msg_HotkeyConflictInternal", "This hotkey conflicts with: {0}"), conflictWith),
           "transtools",
@@ -363,6 +462,7 @@ public partial class SettingsWindow : Window
       // Check for conflicts with other applications
       if (!HotkeyService.TestHotkeyAvailable(newHotkey, out var error))
       {
+        CancelHotkeyRecording(clearFocus: true);
         System.Windows.MessageBox.Show(
           error,
           "transtools",
@@ -371,11 +471,7 @@ public partial class SettingsWindow : Window
         return;
       }
 
-      textBox.Text = newHotkey;
-      textBox.Tag = textBox.Text;
-      
-      // Move focus away
-      Keyboard.ClearFocus();
+      FinishHotkeyRecording(textBox, newHotkey, clearFocus: true);
     };
   }
 
@@ -954,6 +1050,8 @@ public partial class SettingsWindow : Window
 
   private bool Save(bool forUpdate = false)
   {
+    CancelHotkeyRecording();
+
     var bubbleAppearance = ReadBubbleAppearance(false);
     var pasteHistoryAppearance = ReadBubbleAppearance(true);
     try

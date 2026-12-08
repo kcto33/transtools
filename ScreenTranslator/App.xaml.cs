@@ -17,6 +17,7 @@ public partial class App : System.Windows.Application
   private Services.SettingsService? _settings;
   private Services.TrayService? _tray;
   private Services.HotkeyService? _hotkeys;
+  private SelectedTextPrefetchService? _selectedTextPrefetch;
   private Services.SelectionFlowController? _flow;
   private Services.ClipboardHistoryService? _clipboardHistory;
   private Services.PasteHistoryController? _pasteHistory;
@@ -112,6 +113,11 @@ public partial class App : System.Windows.Application
       }
     };
     TryRegisterStartupHotkeys();
+    _selectedTextPrefetch = SelectedTextPrefetchService.TryStart(() =>
+    [
+      _settings.Settings.Hotkey,
+      LookupSettings.GetHotkey(_settings.Settings.Lookup.Hotkey, LookupSettings.DefaultHotkey),
+    ]);
     _ = Services.StartupWarmupService.RunAsync(Dispatcher, _settings.Settings, _startupWarmupCts.Token);
     _ = _settings.SharedAccess.RunBackgroundRefreshAsync(_startupWarmupCts.Token);
     _ = _updates.RunAutomaticChecksAsync(() => _settings.Settings.CheckForUpdatesAutomatically, _startupWarmupCts.Token);
@@ -127,6 +133,7 @@ public partial class App : System.Windows.Application
     }
     _startupWarmupCts.Dispose();
     _lookup?.Dispose();
+    _selectedTextPrefetch?.Dispose();
     _hotkeys?.Dispose();
     _tray?.Dispose();
     _pasteHistory?.Dispose();

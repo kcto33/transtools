@@ -56,16 +56,21 @@ Details:
    - Save: save to file.
    - Long Screenshot: fixed-frame manual scroll stitching.
    - Freeform: switch to freeform capture.
+   - Move: drag inside the selection to move it and its annotations without resizing.
    - Cancel: close the overlay.
 
 Shortcuts in rectangle mode:
 - `Enter`: copy selection.
 - `Esc`: cancel.
 - Middle mouse button: pin the selection.
+- `Ctrl+Z`: undo the last annotation, or undo text edits while typing.
+- Hold `Space` and drag inside the selection to move it and its annotations while using any annotation tool.
+- Drag edges or handles to resize. Annotations keep their screen positions; cropped portions reappear when the selection is expanded again.
 
 Freeform mode:
 - Hold left mouse button to draw a shape, release to finish.
 - Toolbar offers Pin / Copy / Save / Redraw / Cancel.
+- `Ctrl+Z` also undoes the last annotation.
 - Press `Esc` to cancel.
 
 Pinned image window:
@@ -84,6 +89,8 @@ Pinned image window:
    - A preview panel appears near the frame with current frame + stitched tail + match markers.
 5) During capture:
    - Scroll manually (mouse wheel / scrollbar / PageDown / Space) inside the selected app.
+   - Manual capture stays active through unchanged frames; click `Stop` when finished.
+   - Fixed side navigation is kept in the first viewport and omitted from subsequent appended frames.
    - `Pause`: switch to blue frame and adjust position/size.
    - `Continue`: lock frame again and resume capture.
    - `Stop`: finish and output current result.
@@ -91,6 +98,7 @@ Pinned image window:
    - `Hide Preview` / `Show Preview`: toggle preview panel visibility.
 6) If matching fails:
    - A red marker is added in preview.
+   - An uncertain match pauses automatic scrolling and retains the stitched image; repeated skips do not terminate the session.
    - Click the red marker or click on stitched preview to apply manual seam correction.
    - You can also click `Skip` to ignore that frame.
 7) After completion:

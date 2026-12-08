@@ -351,6 +351,8 @@ public sealed class LongScreenshotSessionCoordinator : IDisposable, IScreenshotR
         return;
       }
 
+      _autoScrollEnabled = progress.IsAutoScrolling;
+      _controlWindow.SetAutoScrollState(_autoScrollEnabled);
       _controlWindow.UpdateRunState(progress.RunState, progress, _captureRegion);
       _previewWindow.UpdateProgress(progress);
 

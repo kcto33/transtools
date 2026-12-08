@@ -484,6 +484,41 @@ public sealed class ScreenshotOverlayWindowTests
     Assert.Equal(new Rect(200, 160, 200, 80), adjusted);
   }
 
+  [Theory]
+  [InlineData(180, 160, true, nameof(ScreenshotOverlayWindow.SelectionAdjustmentKind.Move))]
+  [InlineData(180, 160, false, nameof(ScreenshotOverlayWindow.SelectionAdjustmentKind.None))]
+  [InlineData(100, 120, true, nameof(ScreenshotOverlayWindow.SelectionAdjustmentKind.ResizeTopLeft))]
+  [InlineData(300, 160, true, nameof(ScreenshotOverlayWindow.SelectionAdjustmentKind.ResizeRight))]
+  [InlineData(50, 160, true, nameof(ScreenshotOverlayWindow.SelectionAdjustmentKind.None))]
+  public void HitTestSelectionAdjustment_Allows_Moving_Inside_Selection_And_Keeps_Resize_Handles(
+    double x,
+    double y,
+    bool moveSelection,
+    string expectedName)
+  {
+    var kind = ScreenshotOverlayWindow.HitTestSelectionAdjustment(
+      new Rect(100, 120, 200, 80), new Point(x, y), 12, 6, moveSelection);
+
+    Assert.Equal(Enum.Parse<ScreenshotOverlayWindow.SelectionAdjustmentKind>(expectedName), kind);
+  }
+
+  [Fact]
+  public void CreateMovedPixelSelectionRegion_Preserves_Pixel_Size_At_Fractional_Dpi_And_Screen_Edges()
+  {
+    var original = new System.Drawing.Rectangle(-100, 20, 125, 100);
+    var virtualScreen = new System.Drawing.Rectangle(-1920, -200, 3840, 1280);
+    var roundedCandidate = ScreenshotOverlayWindow.CreatePixelSelectionRegionFromSelectionBounds(
+      new Rect(3000.5, 900.5, 100, 80), virtualScreen, 1.25, 1.25);
+
+    var region = ScreenshotOverlayWindow.CreateMovedPixelSelectionRegion(original, roundedCandidate, virtualScreen);
+
+    Assert.Equal(new System.Drawing.Rectangle(1795, 925, 125, 100), region);
+    Assert.Equal(original.Size, region.Size);
+    var clamped = ScreenshotOverlayWindow.CreateMovedPixelSelectionRegion(
+      original, new System.Drawing.Rectangle(-2000, 1100, 126, 101), virtualScreen);
+    Assert.Equal(new System.Drawing.Rectangle(-1920, 980, 125, 100), clamped);
+  }
+
   [Fact]
   public void ApplySelectionAdjustment_Resizes_From_Left_And_Preserves_Minimum_Size()
   {
@@ -523,6 +558,7 @@ public sealed class ScreenshotOverlayWindowTests
         "Gif",
         "Redraw",
         "Pin",
+        "Move",
         "Brush",
         "Text",
         "Rectangle",

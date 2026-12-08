@@ -8,6 +8,12 @@
         ShowInTaskbar="False"
         ResizeMode="NoResize"
         Focusable="True">
+  <Window.InputBindings>
+    <KeyBinding Command="ApplicationCommands.Undo" Gesture="CTRL+Z" />
+  </Window.InputBindings>
+  <Window.CommandBindings>
+    <CommandBinding Command="ApplicationCommands.Undo" CanExecute="UndoAnnotation_CanExecute" Executed="UndoAnnotation_Executed" />
+  </Window.CommandBindings>
   <Window.Resources>
     <Style x:Key="ToolbarButton" TargetType="Button">
       <Setter Property="Background" Value="Transparent" />
@@ -184,7 +190,7 @@
           </StackPanel>
           <Border Width="1" Margin="4,2" Background="#66FFFFFF" />
           <Button x:Name="BtnMosaic" Content="{DynamicResource Screenshot_Annotate_Mosaic}" Style="{StaticResource ToolbarButton}" Click="BtnMosaic_Click" ToolTip="{DynamicResource Screenshot_Tooltip_Annotate_Mosaic}" />
-          <Button x:Name="BtnUndo" Content="{DynamicResource Screenshot_Annotate_Undo}" Style="{StaticResource ToolbarButton}" Click="BtnUndo_Click" ToolTip="{DynamicResource Screenshot_Tooltip_Annotate_Undo}" />
+          <Button x:Name="BtnUndo" Content="{DynamicResource Screenshot_Annotate_Undo}" Style="{StaticResource ToolbarButton}" Command="ApplicationCommands.Undo" ToolTip="{DynamicResource Screenshot_Tooltip_Annotate_Undo}" />
           <Button x:Name="BtnClear" Content="{DynamicResource Screenshot_Annotate_Clear}" Style="{StaticResource ToolbarButton}" Click="BtnClear_Click" ToolTip="{DynamicResource Screenshot_Tooltip_Annotate_Clear}" />
           <Button x:Name="BtnPin" Content="{DynamicResource Screenshot_Pin}" Style="{StaticResource ToolbarButton}" Click="BtnPin_Click" ToolTip="{DynamicResource Screenshot_Tooltip_Pin}" />
           <Button x:Name="BtnCopy" Content="{DynamicResource Screenshot_Copy}" Style="{StaticResource ToolbarButton}" Click="BtnCopy_Click" ToolTip="{DynamicResource Screenshot_Tooltip_Copy}" />

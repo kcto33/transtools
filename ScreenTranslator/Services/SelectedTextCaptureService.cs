@@ -11,7 +11,8 @@ namespace ScreenTranslator.Services;
 public sealed class SelectedTextCaptureService
 {
   private const int ClipboardRetryBudgetMs = 120;
-  private const int AutomationBudgetMs = 350;
+  private const int AutomationBudgetMs = 150;
+  internal static readonly IntPtr CopyInputTag = new(0x54524350);
   private static readonly SemaphoreSlim ClipboardCaptureGate = new(1, 1);
 
   private readonly IPlatform _platform;
@@ -24,8 +25,8 @@ public sealed class SelectedTextCaptureService
   public SelectedTextCaptureService(
     ClipboardHistoryService? clipboardHistory = null,
     int timeoutMs = 360,
-    int settleDelayMs = 20,
-    int pollIntervalMs = 20)
+    int settleDelayMs = 0,
+    int pollIntervalMs = 10)
     : this(
       new Platform(),
       () => clipboardHistory?.SuppressTracking(),
@@ -40,8 +41,8 @@ public sealed class SelectedTextCaptureService
     IPlatform platform,
     Func<IDisposable?> suppressClipboardHistory,
     int timeoutMs = 360,
-    int settleDelayMs = 20,
-    int pollIntervalMs = 20)
+    int settleDelayMs = 0,
+    int pollIntervalMs = 10)
     : this(
       platform,
       suppressClipboardHistory,
@@ -57,8 +58,8 @@ public sealed class SelectedTextCaptureService
     Func<IDisposable?> suppressClipboardHistory,
     Func<TimeSpan, CancellationToken, Task> delayAsync,
     int timeoutMs = 360,
-    int settleDelayMs = 20,
-    int pollIntervalMs = 20)
+    int settleDelayMs = 0,
+    int pollIntervalMs = 10)
   {
     _platform = platform;
     _suppressClipboardHistory = suppressClipboardHistory;
@@ -68,18 +69,10 @@ public sealed class SelectedTextCaptureService
     _pollIntervalMs = Math.Max(1, pollIntervalMs);
   }
 
-  public async Task<string?> TryCaptureAsync(CancellationToken ct)
+  public Task<string?> TryCaptureAsync(CancellationToken ct)
   {
     ct.ThrowIfCancellationRequested();
-    await ClipboardCaptureGate.WaitAsync(ct);
-    try
-    {
-      return await TryCaptureBoundedAsync(ct);
-    }
-    finally
-    {
-      ClipboardCaptureGate.Release();
-    }
+    return TryCaptureBoundedAsync(ct);
   }
 
   private async Task<string?> TryCaptureBoundedAsync(CancellationToken ct)
@@ -111,8 +104,9 @@ public sealed class SelectedTextCaptureService
       {
         var selected = await _platform.ReadSelectedTextAsync(automation.Token).WaitAsync(automation.Token);
         ct.ThrowIfCancellationRequested();
-        if (!string.IsNullOrWhiteSpace(selected))
-          return selected.Trim();
+        // An empty selection is conclusive; null means the provider could not read it.
+        if (selected is not null)
+          return string.IsNullOrWhiteSpace(selected) ? null : selected.Trim();
       }
       catch (OperationCanceledException) when (!ct.IsCancellationRequested)
       {
@@ -124,6 +118,27 @@ public sealed class SelectedTextCaptureService
       }
     }
 
+    // Accessibility reads never touch the clipboard and need not queue behind a copy probe.
+    await ClipboardCaptureGate.WaitAsync(ct);
+    try
+    {
+      var copiedText = await TryCaptureClipboardAsync(ct);
+      if (!string.IsNullOrWhiteSpace(copiedText))
+        return copiedText;
+
+      // A slower prefetch may have found the selection while the copy fallback was waiting.
+      return _platform.TryGetPrefetchedSelection(out var selected) && !string.IsNullOrWhiteSpace(selected)
+        ? selected.Trim()
+        : null;
+    }
+    finally
+    {
+      ClipboardCaptureGate.Release();
+    }
+  }
+
+  private async Task<string?> TryCaptureClipboardAsync(CancellationToken ct)
+  {
     ClipboardSnapshot? snapshot = null;
     var restoreClipboard = false;
     uint? copiedSequence = null;
@@ -204,7 +219,13 @@ public sealed class SelectedTextCaptureService
   internal interface IPlatform
   {
     bool CanCapture();
+    // Empty means a readable selection with no text; null allows the copy fallback.
     Task<string?> ReadSelectedTextAsync(CancellationToken ct) => Task.FromResult<string?>(null);
+    bool TryGetPrefetchedSelection(out string? text)
+    {
+      text = null;
+      return false;
+    }
     Task<ClipboardSnapshot> CaptureClipboardAsync(CancellationToken ct);
     Task ClearClipboardAsync(CancellationToken ct);
     uint GetClipboardSequenceNumber();
@@ -245,8 +266,18 @@ public sealed class SelectedTextCaptureService
     public async Task<string?> ReadSelectedTextAsync(CancellationToken ct)
     {
       var window = _captureWindow;
-      var selected = await SelectedTextAutomation.ReadAsync(window, ct).ConfigureAwait(false);
+      var prefetch = SelectedTextPrefetchService.Current;
+      var selected = await (prefetch is null
+        ? SelectedTextAutomation.ReadAsync(window, ct)
+        : prefetch.ReadAsync(window, ct)).ConfigureAwait(false);
       return NativeMethods.GetForegroundWindow() == window ? selected : null;
+    }
+
+    public bool TryGetPrefetchedSelection(out string? text)
+    {
+      text = null;
+      return NativeMethods.GetForegroundWindow() == _captureWindow &&
+             SelectedTextPrefetchService.Current?.TryGetSelection(_captureWindow, out text) == true;
     }
 
     public async Task<ClipboardSnapshot> CaptureClipboardAsync(CancellationToken ct)
@@ -399,6 +430,7 @@ public sealed class SelectedTextCaptureService
           {
             wVk = (ushort)virtualKey,
             dwFlags = flags,
+            dwExtraInfo = CopyInputTag,
           }
         }
       };

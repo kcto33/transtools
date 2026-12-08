@@ -180,8 +180,8 @@
   <sys:String x:Key="Settings_LongFrameIntervalTip">Delay between long-screenshot frame checks, in milliseconds.</sys:String>
   <sys:String x:Key="Settings_LongMaxFramesTip">Long screenshot stops automatically after this many captured frames.</sys:String>
   <sys:String x:Key="Settings_LongMaxHeightTip">Long screenshot stops automatically after reaching this stitched height.</sys:String>
-  <sys:String x:Key="Settings_LongNoChangeThresholdTip">Lower values make bottom detection stricter.</sys:String>
-  <sys:String x:Key="Settings_LongNoChangeCountTip">Consecutive no-change detections required before auto stop.</sys:String>
+  <sys:String x:Key="Settings_LongNoChangeThresholdTip">Lower values require a closer visual match before automatic scrolling stops.</sys:String>
+  <sys:String x:Key="Settings_LongNoChangeCountTip">Applies to automatic scrolling after a stable-content confirmation. Stop manual capture with the Stop button.</sys:String>
 
   <sys:String x:Key="Settings_Provider">Provider</sys:String>
   <sys:String x:Key="Settings_YoudaoDomain">Domain</sys:String>
@@ -241,6 +241,7 @@ Paste history preview</sys:String>
   <sys:String x:Key="Screenshot_Gif">GIF</sys:String>
   <sys:String x:Key="Screenshot_Freeform">Freeform</sys:String>
   <sys:String x:Key="Screenshot_Redraw">Redraw</sys:String>
+  <sys:String x:Key="Screenshot_Move">Move</sys:String>
   <sys:String x:Key="Screenshot_Cancel">Cancel</sys:String>
   <sys:String x:Key="Screenshot_Annotate_Brush">Brush</sys:String>
   <sys:String x:Key="Screenshot_Annotate_Text">Text</sys:String>
@@ -281,13 +282,14 @@ Paste history preview</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Gif">Record the fixed selection area as a GIF</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Freeform">Switch to freeform screenshot</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Redraw">Draw again</sys:String>
+  <sys:String x:Key="Screenshot_Tooltip_Move">Drag inside the selection to move it without resizing. Hold Space to move while using any annotation tool.</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Cancel">Cancel</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Annotate_Brush">Draw freehand annotations on the selected screenshot</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Annotate_Text">Place text on the selected screenshot</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Annotate_Rectangle">Draw rectangle outlines on the selected screenshot</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Annotate_Arrow">Pick two points to draw a directional arrow</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Annotate_Mosaic">Apply a mosaic brush to the selected screenshot</sys:String>
-  <sys:String x:Key="Screenshot_Tooltip_Annotate_Undo">Undo the most recent annotation</sys:String>
+  <sys:String x:Key="Screenshot_Tooltip_Annotate_Undo">Undo the most recent annotation (Ctrl+Z)</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Annotate_Clear">Remove all annotations</sys:String>
 
   <sys:String x:Key="PinMenu_Copy">Copy</sys:String>
@@ -328,6 +330,7 @@ Paste history preview</sys:String>
   <sys:String x:Key="LongScreenshot_Status_Completed">Completed</sys:String>
   <sys:String x:Key="LongScreenshot_Status_ManualResolved">Manually resolved</sys:String>
   <sys:String x:Key="LongScreenshot_Status_FrameAdded">Frame accepted</sys:String>
+  <sys:String x:Key="LongScreenshot_Status_WaitingForScroll">No new content; keep scrolling or click Stop</sys:String>
   <sys:String x:Key="LongScreenshot_Status_FrameSkipped">Frame skipped (low match)</sys:String>
   <sys:String x:Key="LongScreenshot_Status_AutoStopNoChange">Auto stop: reached bottom</sys:String>
   <sys:String x:Key="LongScreenshot_Status_NoResult">No result</sys:String>
