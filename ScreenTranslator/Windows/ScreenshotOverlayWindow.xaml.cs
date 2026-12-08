@@ -96,6 +96,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   private OverlayMetrics _metrics = CreateOverlayMetrics(WinRect.Empty, new WpfSize(1, 1), 1.0, 1.0);
   private double _dpiScaleX = 1.0;
   private double _dpiScaleY = 1.0;
+  private bool _isSyncingOverlayBounds;
   private bool _isClosed;
 
   public ScreenshotOverlayWindow(
@@ -125,13 +126,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
   private void OnLoaded(object sender, RoutedEventArgs e)
   {
-    InitializeOverlayMetrics(_capturedScreen);
-    Left = _metrics.OverlayBoundsDip.Left;
-    Top = _metrics.OverlayBoundsDip.Top;
-    Width = _metrics.OverlayBoundsDip.Width;
-    Height = _metrics.OverlayBoundsDip.Height;
-
-    ApplyBackgroundImage(_capturedScreen);
+    ApplyOverlayLayout(_capturedScreen);
     UpdateDarkOverlay(null);
 
     Focus();
@@ -141,6 +136,18 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     {
       _ = BeginCaptureAllScreensAsync();
     }
+  }
+
+  protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+  {
+    base.OnDpiChanged(oldDpi, newDpi);
+    if (_isClosed || !IsVisible || _isSyncingOverlayBounds)
+    {
+      return;
+    }
+
+    ApplyOverlayLayout(_capturedScreen, newDpi);
+    RefreshOverlayDarkening();
   }
 
   protected override void OnClosed(EventArgs e)
@@ -181,24 +188,8 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
         }
 
         _capturedScreen = bitmap;
-        InitializeOverlayMetrics(_capturedScreen);
-        Left = _metrics.OverlayBoundsDip.Left;
-        Top = _metrics.OverlayBoundsDip.Top;
-        Width = _metrics.OverlayBoundsDip.Width;
-        Height = _metrics.OverlayBoundsDip.Height;
-        ApplyBackgroundImage(_capturedScreen);
-        if (_isSelecting)
-        {
-          UpdateDarkOverlay(new Rect(Canvas.GetLeft(SelectionRect), Canvas.GetTop(SelectionRect), SelectionRect.Width, SelectionRect.Height));
-        }
-        else if (_isEditMode && !_selectionBounds.IsEmpty)
-        {
-          UpdateDarkOverlay(_selectionBounds);
-        }
-        else
-        {
-          UpdateDarkOverlay(null);
-        }
+        ApplyOverlayLayout(_capturedScreen);
+        RefreshOverlayDarkening();
         if (_isEditMode)
         {
           RefreshSelectedImagePreview();
@@ -922,10 +913,95 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     return previousBoundsDip != currentBoundsDip;
   }
 
-  private void InitializeOverlayMetrics(BitmapSource? capturedScreen)
+  internal static DpiScale ResolveOverlayDpiScale(
+    DpiScale? windowRenderDpi,
+    DpiScale virtualBoundsDpi)
+  {
+    if (windowRenderDpi is { DpiScaleX: > 0, DpiScaleY: > 0 } renderDpi &&
+        double.IsFinite(renderDpi.DpiScaleX) &&
+        double.IsFinite(renderDpi.DpiScaleY))
+    {
+      return renderDpi;
+    }
+
+    var safeX = double.IsFinite(virtualBoundsDpi.DpiScaleX) && virtualBoundsDpi.DpiScaleX > 0 ? virtualBoundsDpi.DpiScaleX : 1.0;
+    var safeY = double.IsFinite(virtualBoundsDpi.DpiScaleY) && virtualBoundsDpi.DpiScaleY > 0 ? virtualBoundsDpi.DpiScaleY : 1.0;
+    return new DpiScale(safeX, safeY);
+  }
+
+  private void ApplyOverlayLayout(BitmapSource? capturedScreen, DpiScale? explicitDpi = null)
+  {
+    if (_isSyncingOverlayBounds || _isClosed)
+    {
+      return;
+    }
+
+    _isSyncingOverlayBounds = true;
+    try
+    {
+      _virtualScreenPx = ScreenMetricsService.GetVirtualScreenBoundsPx();
+      if (IsVisible)
+      {
+        // Position the native window at exact physical virtual-desktop pixel bounds first so
+        // Windows resolves the true window DPI on mixed-DPI multi-monitor configurations.
+        ScreenMetricsService.PositionWindowAtPixelBounds(this, _virtualScreenPx);
+      }
+
+      var dpi = explicitDpi ?? GetActiveOverlayDpiScale(_virtualScreenPx);
+      InitializeOverlayMetrics(capturedScreen, dpi);
+
+      Width = _metrics.OverlayBoundsDip.Width;
+      Height = _metrics.OverlayBoundsDip.Height;
+
+      if (IsVisible)
+      {
+        ScreenMetricsService.PositionWindowAtPixelBounds(this, _virtualScreenPx);
+      }
+      else
+      {
+        Left = _metrics.OverlayBoundsDip.Left;
+        Top = _metrics.OverlayBoundsDip.Top;
+      }
+
+      ApplyBackgroundImage(capturedScreen);
+    }
+    finally
+    {
+      _isSyncingOverlayBounds = false;
+    }
+  }
+
+  private DpiScale GetActiveOverlayDpiScale(WinRect virtualScreenPx)
+  {
+    DpiScale? renderDpi = null;
+    var source = PresentationSource.FromVisual(this);
+    if (source?.CompositionTarget is { } target)
+    {
+      var m11 = target.TransformToDevice.M11;
+      var m22 = target.TransformToDevice.M22;
+      if (double.IsFinite(m11) && m11 > 0 && double.IsFinite(m22) && m22 > 0)
+      {
+        renderDpi = new DpiScale(m11, m22);
+      }
+    }
+
+    if (renderDpi is null)
+    {
+      var windowDpi = ScreenMetricsService.GetDpiScale(this, 0, 0);
+      if (windowDpi.DpiScaleX > 0 && windowDpi.DpiScaleY > 0)
+      {
+        renderDpi = windowDpi;
+      }
+    }
+
+    var boundsDpi = ScreenMetricsService.GetDpiScaleForBounds(virtualScreenPx, _dpiScaleX, _dpiScaleY);
+    return ResolveOverlayDpiScale(renderDpi, boundsDpi);
+  }
+
+  private void InitializeOverlayMetrics(BitmapSource? capturedScreen, DpiScale? resolvedDpi = null)
   {
     _virtualScreenPx = ScreenMetricsService.GetVirtualScreenBoundsPx();
-    var dpi = ScreenMetricsService.GetDpiScaleForBounds(_virtualScreenPx, _dpiScaleX, _dpiScaleY);
+    var dpi = resolvedDpi ?? GetActiveOverlayDpiScale(_virtualScreenPx);
     var capturedPixelSize = capturedScreen is null
       ? new WpfSize(_virtualScreenPx.Width, _virtualScreenPx.Height)
       : new WpfSize(capturedScreen.PixelWidth, capturedScreen.PixelHeight);
@@ -933,6 +1009,22 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     _metrics = CreateOverlayMetrics(_virtualScreenPx, capturedPixelSize, dpi.DpiScaleX, dpi.DpiScaleY);
     _dpiScaleX = _metrics.DpiScaleX;
     _dpiScaleY = _metrics.DpiScaleY;
+  }
+
+  private void RefreshOverlayDarkening()
+  {
+    if (_isSelecting)
+    {
+      UpdateDarkOverlay(new Rect(Canvas.GetLeft(SelectionRect), Canvas.GetTop(SelectionRect), SelectionRect.Width, SelectionRect.Height));
+    }
+    else if (_isEditMode && !_selectionBounds.IsEmpty)
+    {
+      UpdateDarkOverlay(_selectionBounds);
+    }
+    else
+    {
+      UpdateDarkOverlay(null);
+    }
   }
 
   private DpiScale GetCurrentSelectionDpiScale()
@@ -1006,7 +1098,9 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
   private void UpdateDarkOverlay(Rect? selection)
   {
-    var fullRect = new RectangleGeometry(new Rect(0, 0, Width, Height));
+    var overlayWidth = double.IsFinite(Width) && Width > 0 ? Width : _metrics.OverlayBoundsDip.Width;
+    var overlayHeight = double.IsFinite(Height) && Height > 0 ? Height : _metrics.OverlayBoundsDip.Height;
+    var fullRect = new RectangleGeometry(new Rect(0, 0, overlayWidth, overlayHeight));
 
     if (_lookupSelections.Count > 0)
     {

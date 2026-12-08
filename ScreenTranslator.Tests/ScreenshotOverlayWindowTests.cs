@@ -415,6 +415,29 @@ public sealed class ScreenshotOverlayWindowTests
   }
 
   [Fact]
+  public void ResolveOverlayDpiScale_PrefersActualWindowRenderDpi_OnMixedDpiVirtualDesktop()
+  {
+    // Virtual desktop (-2560, 0, 7040x2880) spans a 100% primary monitor and a 125% left monitor.
+    // The window's actual render DPI (1.25) must win over the virtual-bounds monitor DPI (1.0)
+    // so BackgroundSizeDip * windowRenderDpi equals exact physical pixels with zero zoom.
+    var resolved = ScreenshotOverlayWindow.ResolveOverlayDpiScale(
+      windowRenderDpi: new DpiScale(1.25, 1.25),
+      virtualBoundsDpi: new DpiScale(1.0, 1.0));
+
+    Assert.Equal(1.25, resolved.DpiScaleX, precision: 6);
+    Assert.Equal(1.25, resolved.DpiScaleY, precision: 6);
+
+    var metrics = ScreenshotOverlayWindow.CreateOverlayMetrics(
+      new System.Drawing.Rectangle(-2560, 0, 7040, 2880),
+      capturedPixelSize: new Size(7040, 2880),
+      resolved.DpiScaleX,
+      resolved.DpiScaleY);
+
+    Assert.Equal(7040, metrics.BackgroundSizeDip.Width * resolved.DpiScaleX, precision: 6);
+    Assert.Equal(2880, metrics.BackgroundSizeDip.Height * resolved.DpiScaleY, precision: 6);
+  }
+
+  [Fact]
   public void CreateSelectionDpiScale_Uses_SelectedPixels_And_CurrentSelectionBounds()
   {
     var scale = ScreenshotOverlayWindow.CreateSelectionDpiScale(
