@@ -372,4 +372,48 @@ public sealed class ScreenshotAnnotationSessionTests
     Assert.Null(session.GetAnnotationColor(10));
     Assert.Null(session.GetAnnotationSize(10));
   }
+
+  [Fact]
+  public void FindAnnotationAt_HollowRectangle_HitsBorderOnly_NotInterior()
+  {
+    var session = new ScreenshotAnnotationSession(
+      new Size(200, 140),
+      new RectangleGeometry(new Rect(0, 0, 200, 140)));
+
+    session.SetActiveTool(ScreenshotAnnotationTool.Rectangle);
+    session.CommitRectangle(new Rect(20, 20, 120, 80), Colors.DeepSkyBlue, strokeThickness: 3);
+
+    // Center of hollow rectangle must NOT hit
+    Assert.Null(session.FindAnnotationAt(new Point(80, 60), hitTolerance: 6));
+
+    // Clicking on top/left/bottom/right borders MUST hit
+    Assert.Equal(0, session.FindAnnotationAt(new Point(80, 20), hitTolerance: 6));
+    Assert.Equal(0, session.FindAnnotationAt(new Point(20, 60), hitTolerance: 6));
+    Assert.Equal(0, session.FindAnnotationAt(new Point(140, 60), hitTolerance: 6));
+    Assert.Equal(0, session.FindAnnotationAt(new Point(80, 100), hitTolerance: 6));
+  }
+
+  [Fact]
+  public void RemoveAnnotation_And_SetTextAnnotationText_UpdateOperationsCleanly()
+  {
+    var session = new ScreenshotAnnotationSession(
+      new Size(200, 140),
+      new RectangleGeometry(new Rect(0, 0, 200, 140)));
+
+    session.SetActiveTool(ScreenshotAnnotationTool.Rectangle);
+    session.CommitRectangle(new Rect(10, 10, 50, 40), Colors.Red, 3);
+    session.SetActiveTool(ScreenshotAnnotationTool.Text);
+    session.CommitText(new Point(20, 20), "Initial", Colors.White, 16);
+
+    Assert.True(session.SetTextAnnotationText(1, "Updated"));
+    Assert.Equal("Updated", Assert.IsType<TextAnnotationOperation>(session.Operations[1]).Text);
+
+    Assert.True(session.RemoveAnnotation(0));
+    var remaining = Assert.IsType<TextAnnotationOperation>(Assert.Single(session.Operations));
+    Assert.Equal("Updated", remaining.Text);
+
+    // Setting blank text deletes the text annotation
+    Assert.True(session.SetTextAnnotationText(0, "   "));
+    Assert.Empty(session.Operations);
+  }
 }

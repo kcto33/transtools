@@ -72,7 +72,7 @@ public sealed class FreeformScreenshotWindowTests
     Assert.True(state.IsEditMode);
     Assert.False(state.IsAnnotating);
     Assert.NotNull(state.AnnotationSession);
-    Assert.Equal(ScreenshotAnnotationTool.Brush, state.AnnotationSession!.ActiveTool);
+    Assert.Equal(ScreenshotAnnotationTool.None, state.AnnotationSession!.ActiveTool);
     Assert.Equal(20, state.AnnotationSession.CanvasSize.Width);
     Assert.Equal(20, state.AnnotationSession.CanvasSize.Height);
     Assert.True(state.AnnotationSession.EditMask.FillContains(new Point(2, 2)));

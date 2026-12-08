@@ -153,6 +153,51 @@ public sealed class ScreenshotEditingInteractionTests
     });
   }
 
+  [Fact]
+  public void ToolbarButtons_AreNotFocusable_And_ContextualStyleBarTogglesCleanly()
+  {
+    WpfTestThread.Run(() =>
+    {
+      var window = CreateRectangleWindow();
+      try
+      {
+        var session = GetSession(window);
+        var btnBrush = (Button)window.FindName("BtnBrush");
+        var btnMosaic = (Button)window.FindName("BtnMosaic");
+        var btnCopy = (Button)window.FindName("BtnCopy");
+        var styleBar = (FrameworkElement)window.FindName("AnnotationStyleBar");
+        var colorPanel = (FrameworkElement)window.FindName("AnnotationColorPanel");
+
+        Assert.False(btnBrush.Focusable);
+        Assert.False(btnMosaic.Focusable);
+        Assert.False(btnCopy.Focusable);
+        Assert.Equal(ScreenshotAnnotationTool.None, session.ActiveTool);
+        Assert.Equal(Visibility.Collapsed, styleBar.Visibility);
+
+        // Clicking Brush arms Brush and opens style bar with colors
+        btnBrush.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal(ScreenshotAnnotationTool.Brush, session.ActiveTool);
+        Assert.Equal(Visibility.Visible, styleBar.Visibility);
+        Assert.Equal(Visibility.Visible, colorPanel.Visibility);
+
+        // Clicking Mosaic switches to Mosaic and hides color swatches
+        btnMosaic.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal(ScreenshotAnnotationTool.Mosaic, session.ActiveTool);
+        Assert.Equal(Visibility.Visible, styleBar.Visibility);
+        Assert.Equal(Visibility.Collapsed, colorPanel.Visibility);
+
+        // Clicking Mosaic again toggles off back to Select/Move and folds style bar
+        btnMosaic.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal(ScreenshotAnnotationTool.None, session.ActiveTool);
+        Assert.Equal(Visibility.Collapsed, styleBar.Visibility);
+      }
+      finally
+      {
+        window.Close();
+      }
+    });
+  }
+
   private static Window CreateWindow(bool freeform)
   {
     return freeform
