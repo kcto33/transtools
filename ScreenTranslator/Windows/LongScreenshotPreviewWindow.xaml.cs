@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Forms;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -9,14 +8,30 @@ using System.Windows.Media.Imaging;
 using ScreenTranslator.Interop;
 using ScreenTranslator.Services;
 
-using WinRect = System.Drawing.Rectangle;
 using WinFormsScreen = System.Windows.Forms.Screen;
+using WinRect = System.Drawing.Rectangle;
+using WpfColor = System.Windows.Media.Color;
 using WpfRect = System.Windows.Rect;
 
 namespace ScreenTranslator.Windows;
 
 public sealed partial class LongScreenshotPreviewWindow : Window
 {
+  private static readonly SolidColorBrush MarkerMatchedBrush = CreateFrozenBrush(WpfColor.FromRgb(16, 185, 129));
+  private static readonly SolidColorBrush MarkerFailedBrush = CreateFrozenBrush(WpfColor.FromRgb(239, 68, 68));
+  private static readonly SolidColorBrush MarkerResolvedBrush = CreateFrozenBrush(WpfColor.FromRgb(56, 189, 248));
+  private static readonly SolidColorBrush MarkerSkippedBrush = CreateFrozenBrush(WpfColor.FromRgb(148, 163, 184));
+  private static readonly SolidColorBrush MarkerBorderBrush = CreateFrozenBrush(WpfColor.FromArgb(210, 255, 255, 255));
+
+  private static readonly SolidColorBrush NormalHintBg = CreateFrozenBrush(WpfColor.FromArgb(20, 255, 255, 255));
+  private static readonly SolidColorBrush NormalHintBorder = CreateFrozenBrush(WpfColor.FromArgb(28, 255, 255, 255));
+  private static readonly SolidColorBrush NormalHintFg = CreateFrozenBrush(WpfColor.FromRgb(203, 213, 225));
+  private static readonly SolidColorBrush PendingHintBg = CreateFrozenBrush(WpfColor.FromArgb(42, 239, 68, 68));
+  private static readonly SolidColorBrush PendingHintBorder = CreateFrozenBrush(WpfColor.FromArgb(120, 239, 68, 68));
+  private static readonly SolidColorBrush PendingHintFg = CreateFrozenBrush(WpfColor.FromRgb(254, 202, 202));
+
+  private IReadOnlyList<LongScreenshotMarker> _lastMarkers = [];
+
   public event Action<double>? StitchedPreviewClicked;
 
   public LongScreenshotPreviewWindow()
@@ -33,6 +48,13 @@ public sealed partial class LongScreenshotPreviewWindow : Window
     };
   }
 
+  private static SolidColorBrush CreateFrozenBrush(WpfColor color)
+  {
+    var brush = new SolidColorBrush(color);
+    brush.Freeze();
+    return brush;
+  }
+
   protected override void OnSourceInitialized(EventArgs e)
   {
     base.OnSourceInitialized(e);
@@ -47,7 +69,7 @@ public sealed partial class LongScreenshotPreviewWindow : Window
 
   public bool PositionNearSelection(WinRect captureRegion, double dpiScaleX, double dpiScaleY)
   {
-    const double gapDip = 12;
+    const double gapDip = 10;
     var scaleX = dpiScaleX <= 0 ? 1.0 : dpiScaleX;
     var scaleY = dpiScaleY <= 0 ? 1.0 : dpiScaleY;
 
@@ -103,9 +125,12 @@ public sealed partial class LongScreenshotPreviewWindow : Window
       StitchedImage.Source = progress.StitchedPreview;
     }
 
+    UpdatePreviewMetrics(progress.AcceptedFrames, progress.TotalHeightPx);
     RenderMarkers(progress.Markers);
 
-    HintText.Text = progress.RunState == LongScreenshotRunState.PendingFix
+    var isPending = progress.RunState == LongScreenshotRunState.PendingFix;
+    ApplyHintStyle(isPending);
+    HintText.Text = isPending
       ? LocalizationService.GetString("LongScreenshot_Hint_PreviewPending", "Red marker found. Click red marker or click stitched image to resolve.")
       : LocalizationService.GetString("LongScreenshot_Hint_PreviewIdle", "Green marker means matched, red marker means manual fix needed.");
   }
@@ -113,8 +138,40 @@ public sealed partial class LongScreenshotPreviewWindow : Window
   public void ShowResult(BitmapSource image, IReadOnlyList<LongScreenshotMarker> markers)
   {
     StitchedImage.Source = image;
+    UpdatePreviewMetrics(markers.Count > 0 ? markers.Count + 1 : 1, image.PixelHeight);
     RenderMarkers(markers);
+    ApplyHintStyle(isPending: false);
     HintText.Text = LocalizationService.GetString("LongScreenshot_Hint_Done", "Capture finished. You can copy, save, or pin the result.");
+  }
+
+  private void UpdatePreviewMetrics(int frames, int totalHeightPx)
+  {
+    if (frames <= 0 && totalHeightPx <= 0)
+    {
+      PreviewMetricsBadge.Visibility = Visibility.Collapsed;
+      return;
+    }
+
+    PreviewMetricsText.Text = string.Format(
+      LocalizationService.GetString("LongScreenshot_Metrics", "{0} frames · {1} px"),
+      frames,
+      totalHeightPx);
+    PreviewMetricsBadge.Visibility = Visibility.Visible;
+  }
+
+  private void ApplyHintStyle(bool isPending)
+  {
+    HintContainer.Background = isPending ? PendingHintBg : NormalHintBg;
+    HintContainer.BorderBrush = isPending ? PendingHintBorder : NormalHintBorder;
+    HintText.Foreground = isPending ? PendingHintFg : NormalHintFg;
+  }
+
+  private void MarkerCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
+  {
+    if (_lastMarkers.Count > 0)
+    {
+      RenderMarkers(_lastMarkers);
+    }
   }
 
   private void StitchedImage_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -132,32 +189,38 @@ public sealed partial class LongScreenshotPreviewWindow : Window
 
   private void RenderMarkers(IReadOnlyList<LongScreenshotMarker> markers)
   {
+    _lastMarkers = markers;
     MarkerCanvas.Children.Clear();
-    var height = MarkerCanvas.ActualHeight <= 1 ? MarkerCanvas.Height : MarkerCanvas.ActualHeight;
+    var height = MarkerCanvas.ActualHeight;
     if (height <= 1)
     {
-      height = 200;
+      height = 300;
     }
+
+    var width = MarkerCanvas.ActualWidth > 1 ? MarkerCanvas.ActualWidth : 26;
+    const double markerWidth = 18;
+    const double markerHeight = 6;
+    var left = Math.Max(0, (width - markerWidth) / 2.0);
 
     foreach (var marker in markers)
     {
-      var color = marker.Status switch
+      var brush = marker.Status switch
       {
-        LongScreenshotMarkerStatus.Matched => System.Windows.Media.Color.FromRgb(59, 170, 79),
-        LongScreenshotMarkerStatus.Failed => System.Windows.Media.Color.FromRgb(219, 68, 55),
-        LongScreenshotMarkerStatus.ManuallyResolved => System.Windows.Media.Color.FromRgb(66, 133, 244),
-        _ => System.Windows.Media.Color.FromRgb(133, 133, 133),
+        LongScreenshotMarkerStatus.Matched => MarkerMatchedBrush,
+        LongScreenshotMarkerStatus.Failed => MarkerFailedBrush,
+        LongScreenshotMarkerStatus.ManuallyResolved => MarkerResolvedBrush,
+        _ => MarkerSkippedBrush,
       };
 
-      var y = Math.Clamp(marker.OutputRatioY, 0, 1) * (height - 8);
+      var y = Math.Clamp(marker.OutputRatioY, 0, 1) * Math.Max(0, height - markerHeight);
       var item = new Border
       {
-        Width = 18,
-        Height = 6,
-        CornerRadius = new CornerRadius(2),
-        Background = new SolidColorBrush(color),
-        BorderBrush = System.Windows.Media.Brushes.White,
-        BorderThickness = new Thickness(1),
+        Width = markerWidth,
+        Height = markerHeight,
+        CornerRadius = new CornerRadius(3),
+        Background = brush,
+        BorderBrush = MarkerBorderBrush,
+        BorderThickness = new Thickness(0.8),
         ToolTip = $"#{marker.Index + 1}  MAD {marker.MadPercent:F2}%",
         Cursor = marker.Status == LongScreenshotMarkerStatus.Failed
           ? System.Windows.Input.Cursors.Hand
@@ -170,7 +233,7 @@ public sealed partial class LongScreenshotPreviewWindow : Window
         item.MouseLeftButtonDown += OnFailedMarkerClicked;
       }
 
-      Canvas.SetLeft(item, 8);
+      Canvas.SetLeft(item, left);
       Canvas.SetTop(item, y);
       MarkerCanvas.Children.Add(item);
     }
@@ -184,6 +247,7 @@ public sealed partial class LongScreenshotPreviewWindow : Window
     }
 
     StitchedPreviewClicked?.Invoke(marker.OutputRatioY);
+    ApplyHintStyle(isPending: false);
     HintText.Text = LocalizationService.GetString("LongScreenshot_Hint_PreviewResolve", "Applied marker position. Continue scrolling if needed.");
     e.Handled = true;
   }
@@ -198,8 +262,8 @@ public sealed partial class LongScreenshotPreviewWindow : Window
 
   private static WpfRect ClampToWorkArea(WpfRect candidate, WpfRect work)
   {
-    var x = Math.Clamp(candidate.Left, work.Left, work.Right - candidate.Width);
-    var y = Math.Clamp(candidate.Top, work.Top, work.Bottom - candidate.Height);
+    var x = Math.Clamp(candidate.Left, work.Left, Math.Max(work.Left, work.Right - candidate.Width));
+    var y = Math.Clamp(candidate.Top, work.Top, Math.Max(work.Top, work.Bottom - candidate.Height));
     return new WpfRect(x, y, candidate.Width, candidate.Height);
   }
 }

@@ -198,6 +198,65 @@ public sealed class ScreenshotEditingInteractionTests
     });
   }
 
+  [Fact]
+  public void OcrResultPanel_DisplaysSelectableText_SwitchesCopyMode_AndClosesWithoutClosingScreenshot()
+  {
+    WpfTestThread.Run(() =>
+    {
+      var window = CreateRectangleWindow();
+      try
+      {
+        var panel = Assert.IsType<Border>(window.FindName("OcrResultPanel"));
+        var textBox = Assert.IsType<TextBox>(window.FindName("OcrResultTextBox"));
+        var copyButton = Assert.IsType<Button>(window.FindName("BtnOcrCopy"));
+        var copyButtonText = Assert.IsType<TextBlock>(window.FindName("BtnOcrCopyText"));
+        var closeButton = Assert.IsType<Button>(window.FindName("BtnOcrClose"));
+        var statsBadge = Assert.IsType<Border>(window.FindName("OcrStatsBadge"));
+
+        Assert.Equal(Visibility.Collapsed, panel.Visibility);
+
+        window.ShowOcrResultForTesting("Hello OCR\nSecond line");
+
+        Assert.Equal(Visibility.Visible, panel.Visibility);
+        Assert.Equal("Hello OCR\nSecond line", textBox.Text);
+        Assert.True(copyButton.IsEnabled);
+        Assert.Equal(Visibility.Visible, statsBadge.Visibility);
+        var copyAllLabel = copyButtonText.Text;
+
+        textBox.Select(0, 5);
+        Assert.NotEqual(copyAllLabel, copyButtonText.Text);
+
+        textBox.Select(0, 0);
+        Assert.Equal(copyAllLabel, copyButtonText.Text);
+
+        // Closing OCR panel keeps screenshot overlay open and preserves edit mode
+        closeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal(Visibility.Collapsed, panel.Visibility);
+        Assert.False(GetField<bool>(window, "_isClosed"));
+        Assert.True(GetField<bool>(window, "_isEditMode"));
+      }
+      finally
+      {
+        window.Close();
+      }
+    });
+  }
+
+  [Fact]
+  public void CalculateOcrPanelPosition_PlacesRightOfSelection_AndFallsBackLeftWhenConstrained()
+  {
+    var overlay = new Size(1280, 720);
+    var panel = new Size(348, 220);
+
+    var rightPos = ScreenshotOverlayWindow.CalculateOcrPanelPosition(new Rect(100, 120, 300, 200), panel, overlay);
+    Assert.Equal(412, rightPos.X);
+    Assert.Equal(120, rightPos.Y);
+
+    var leftPos = ScreenshotOverlayWindow.CalculateOcrPanelPosition(new Rect(880, 120, 340, 200), panel, overlay);
+    Assert.Equal(880 - 12 - 348, leftPos.X);
+    Assert.Equal(120, leftPos.Y);
+  }
+
   private static Window CreateWindow(bool freeform)
   {
     return freeform

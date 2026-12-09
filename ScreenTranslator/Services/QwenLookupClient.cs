@@ -55,6 +55,87 @@ internal sealed class QwenLookupClient(HttpClient client, SharedAccessService? s
     _ = GetApiKey(settings);
   }
 
+  internal static bool CanUseVisionOcr(AppSettings settings, SharedAccessService? sharedAccess = null)
+  {
+    if (sharedAccess is { IsEnabled: true })
+      return true;
+
+    if (!string.IsNullOrWhiteSpace(settings.Lookup?.KeyProtected))
+      return true;
+
+    return !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DASHSCOPE_API_KEY"));
+  }
+
+  internal async Task<string> ExtractTextAsync(
+    LookupSettings settings, byte[] imageBytes, string mediaType, Action<string>? onProgress, CancellationToken ct)
+  {
+    try
+    {
+      return await ExtractTextCoreAsync(settings, imageBytes, mediaType, onProgress, ct).ConfigureAwait(false);
+    }
+    catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+    {
+      // A request timeout is a provider failure: allow the UI to fall back to local OCR.
+      throw new TimeoutException("Vision OCR request timed out.", ex);
+    }
+  }
+
+  private async Task<string> ExtractTextCoreAsync(
+    LookupSettings settings, byte[] imageBytes, string mediaType, Action<string>? onProgress, CancellationToken ct)
+  {
+    ct.ThrowIfCancellationRequested();
+    if (sharedAccess is not null)
+      settings = await sharedAccess.ResolveLookupAsync(settings, ct).ConfigureAwait(false);
+
+    var model = !string.IsNullOrWhiteSpace(settings.QuickModel)
+      ? settings.QuickModel.Trim()
+      : string.IsNullOrWhiteSpace(settings.Model) ? LookupSettings.DefaultModel : settings.Model.Trim();
+
+    const string ocrSystem =
+      "You are a high-precision OCR engine. Transcribe all visible text in the image verbatim, preserving original line breaks, punctuation, capitalization, and layout order. Output ONLY the extracted text with no commentary, no markdown fences, and no extra explanation. If there is no readable text, output an empty string.";
+
+    var content = new List<object>
+    {
+      new { type = "image_url", image_url = new { url = $"data:{mediaType};base64,{Convert.ToBase64String(imageBytes)}" } },
+      new { type = "text", text = "Extract all visible text verbatim." },
+    };
+
+    var body = CreateStreamingBody(model, content, ocrSystem, search: false, maxTokens: 2048);
+    using var request = CreateRequest(settings, body);
+    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+    timeout.CancelAfter(TimeSpan.FromSeconds(25));
+    using var response = await SendAsync(request, timeout.Token).ConfigureAwait(false);
+
+    var output = new StringBuilder();
+    await foreach (var root in ReadEventsAsync(response, timeout.Token).ConfigureAwait(false))
+    {
+      var delta = ReadFirstChoice(root, "delta");
+      if (string.IsNullOrEmpty(delta))
+        continue;
+
+      output.Append(delta);
+      onProgress?.Invoke(CleanVisionOcrOutput(output.ToString()));
+    }
+
+    return CleanVisionOcrOutput(output.ToString());
+  }
+
+  internal static string CleanVisionOcrOutput(string raw)
+  {
+    var cleaned = HiddenMarkup.Replace(raw, string.Empty).Trim();
+    if (cleaned.StartsWith("```", StringComparison.Ordinal))
+    {
+      var firstNewline = cleaned.IndexOf('\n');
+      if (firstNewline >= 0)
+        cleaned = cleaned[(firstNewline + 1)..];
+      if (cleaned.EndsWith("```", StringComparison.Ordinal))
+        cleaned = cleaned[..^3];
+      cleaned = cleaned.Trim();
+    }
+
+    return cleaned;
+  }
+
   internal async Task<LookupModelAnswer> AnswerAsync(
     LookupSettings settings, IReadOnlyList<LookupInput> inputs, IReadOnlyList<LookupTurn> previousTurns,
     string? question, string currency, bool chinese, Action<string> showSummary, Action<CurrencyAmount> reportAmount,

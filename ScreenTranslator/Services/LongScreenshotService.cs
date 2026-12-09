@@ -89,6 +89,8 @@ public sealed class LongScreenshotSession : IDisposable
 
   private readonly object _syncRoot = new();
   private readonly LongScreenshotSettings _rawSettings;
+  private readonly LongScreenshotAutoScrollController _autoScrollController;
+  private readonly LongScreenshotScrollInput _scrollInput = new();
   private readonly CancellationTokenSource _cts = new();
   private readonly List<Bitmap> _segments = [];
   private readonly List<LongScreenshotMarker> _markers = [];
@@ -117,6 +119,7 @@ public sealed class LongScreenshotSession : IDisposable
   private GrayFrame? _previousAcceptedGray;
   private GrayFrame? _previousCapturedGray;
   private bool _autoScrollEnabled;
+  private int _autoMismatchRetries;
 
   private Bitmap? _pendingFrame;
   private GrayFrame? _pendingGray;
@@ -139,10 +142,15 @@ public sealed class LongScreenshotSession : IDisposable
   /// </summary>
   public Action? AfterCapture { get; set; }
 
+  // Diagnostics copy frames here before they are stitched; no screen data is
+  // retained or exported unless a local diagnostic subscriber is attached.
+  internal Action<Bitmap>? CapturedFrameObserver { get; set; }
+
   public LongScreenshotSession(WinRect region, LongScreenshotSettings settings)
   {
     _region = region;
     _rawSettings = settings ?? new LongScreenshotSettings();
+    _autoScrollController = new LongScreenshotAutoScrollController(_rawSettings.WheelNotchesPerStep);
     RunState = LongScreenshotRunState.Paused;
   }
 
@@ -222,6 +230,8 @@ public sealed class LongScreenshotSession : IDisposable
       {
         _fixedLeftPx = 0;
         _fixedRightPx = 0;
+        _autoScrollController.Reset();
+        _autoMismatchRetries = 0;
       }
       _region = region;
     }
@@ -231,6 +241,11 @@ public sealed class LongScreenshotSession : IDisposable
   {
     lock (_syncRoot)
     {
+      if (enabled != _autoScrollEnabled)
+      {
+        _autoScrollController.Reset();
+        _autoMismatchRetries = 0;
+      }
       _autoScrollEnabled = enabled;
     }
   }
@@ -256,6 +271,7 @@ public sealed class LongScreenshotSession : IDisposable
       _pendingGray = null;
       _pendingMad = 0;
       _skipCount = 0;
+      _autoMismatchRetries = 0;
       RunState = LongScreenshotRunState.Running;
       RaiseProgressLocked("LongScreenshot_Status_ManualResolved", pending);
       return true;
@@ -276,6 +292,7 @@ public sealed class LongScreenshotSession : IDisposable
       _pendingFrame = null;
       _pendingGray = null;
       _pendingMad = 0;
+      _autoMismatchRetries = 0;
       RunState = LongScreenshotRunState.Running;
       RaiseProgressLocked("LongScreenshot_Status_FrameSkipped", null);
       return true;
@@ -348,7 +365,7 @@ public sealed class LongScreenshotSession : IDisposable
 
     return acceptedFrames == 1
       ? noChangeCount >= noChangeRequired * 2 && unchangedDurationMs >= 5000
-      : noChangeCount >= noChangeRequired && unchangedDurationMs >= 2000;
+      : noChangeCount >= noChangeRequired && unchangedDurationMs >= 5000;
   }
 
   internal void InitializeBaseline(Bitmap frame)
@@ -381,6 +398,7 @@ public sealed class LongScreenshotSession : IDisposable
     WinRect region;
     int fixedLeftPx;
     int fixedRightPx;
+    bool retryingAutoFrame;
     lock (_syncRoot)
     {
       if (_disposed || RunState != LongScreenshotRunState.Running || _stopRequested)
@@ -390,12 +408,13 @@ public sealed class LongScreenshotSession : IDisposable
       region = _region;
       fixedLeftPx = _fixedLeftPx;
       fixedRightPx = _fixedRightPx;
+      retryingAutoFrame = isAutoScrolling && _autoMismatchRetries > 0;
     }
 
     // Keep the expensive search outside the session lock so Pause/Stop remain responsive.
     var difference = previousCaptured is null ? 100 : LongScreenshotFrameMatcher.CalculateDifference(previousCaptured, current);
     var noChangeThreshold = Math.Clamp(_rawSettings.NoChangeDiffThresholdPercent, 0.1, 10.0);
-    var overlap = difference > noChangeThreshold && previousAccepted is not null
+    var overlap = (difference > noChangeThreshold || retryingAutoFrame) && previousAccepted is not null
       ? LongScreenshotFrameMatcher.Match(previousAccepted, current, ct, fixedLeftPx, fixedRightPx)
       : null;
     lock (_syncRoot)
@@ -407,7 +426,7 @@ public sealed class LongScreenshotSession : IDisposable
       _capturedFrames++;
       _lastMad = difference;
       _previousCapturedGray = current;
-      if (_lastMad <= noChangeThreshold)
+      if (_lastMad <= noChangeThreshold && !retryingAutoFrame)
       {
         if (_noChangeCount == 0) _noChangeStartedAt = Environment.TickCount64;
         _noChangeCount++;
@@ -426,6 +445,16 @@ public sealed class LongScreenshotSession : IDisposable
       _lastMad = overlap.MadPercent;
       if (!overlap.IsMatch)
       {
+        if (isAutoScrolling && _autoScrollEnabled && _autoMismatchRetries < 2)
+        {
+          // Re-capture this position before asking for manual alignment. Never
+          // send another wheel input while a frame is waiting to be matched.
+          _autoMismatchRetries++;
+          RaiseProgressLocked("LongScreenshot_Status_WaitingForScroll", frame);
+          return null;
+        }
+
+        _autoMismatchRetries = 0;
         _skipCount++;
         _pendingFrame?.Dispose();
         _pendingFrame = (Bitmap)frame.Clone();
@@ -439,6 +468,9 @@ public sealed class LongScreenshotSession : IDisposable
       }
 
       _skipCount = 0;
+      _autoMismatchRetries = 0;
+      if (isAutoScrolling)
+        _autoScrollController.ObserveAcceptedScroll(frame.Height, frame.Height - overlap.OverlapPx - overlap.TrimPreviousBottomPx);
       if (overlap.FixedLeftPx > _fixedLeftPx || overlap.FixedRightPx > _fixedRightPx)
       {
         _fixedLeftPx = Math.Max(_fixedLeftPx, overlap.FixedLeftPx);
@@ -446,7 +478,7 @@ public sealed class LongScreenshotSession : IDisposable
         foreach (var segment in _segments.Skip(1))
           LongScreenshotFrameMatcher.RemoveRepeatedSidebars(segment, frame, _fixedLeftPx, _fixedRightPx);
       }
-      TryAppendFrameLocked(frame, current, overlap.OverlapPx, LongScreenshotMarkerStatus.Matched, overlap.MadPercent);
+      TryAppendFrameLocked(frame, current, overlap.OverlapPx, LongScreenshotMarkerStatus.Matched, overlap.MadPercent, overlap.TrimPreviousBottomPx);
       RaiseProgressLocked("LongScreenshot_Status_FrameAdded", frame);
       return null;
     }
@@ -454,7 +486,6 @@ public sealed class LongScreenshotSession : IDisposable
 
   private async Task CaptureLoopAsync(CancellationToken ct)
   {
-    var wheelNotches = Math.Clamp(_rawSettings.WheelNotchesPerStep, 1, 12);
     var frameIntervalMs = Math.Clamp(_rawSettings.FrameIntervalMs, 100, 2000);
     var maxFrames = Math.Clamp(_rawSettings.MaxFrames, 20, 500);
     var maxHeight = Math.Clamp(_rawSettings.MaxTotalHeightPx, 5000, 200000);
@@ -482,7 +513,7 @@ public sealed class LongScreenshotSession : IDisposable
       // Let overlay/toolbar transitions settle before first baseline capture.
       await Task.Delay(220, ct);
 
-      firstFrame = CaptureFrameWithHooks(captureRegion);
+      firstFrame = await LongScreenshotFrameStabilizer.CaptureAsync(() => CaptureFrameWithHooks(captureRegion), ct);
       if (firstFrame is null)
       {
         stopReason = LongScreenshotStopReason.NoFrames;
@@ -539,22 +570,38 @@ public sealed class LongScreenshotSession : IDisposable
         }
 
         bool isAutoScroll;
+        bool retryAutoFrame;
+        int wheelDelta;
         WinRect scrollTarget;
         lock (_syncRoot)
         {
           isAutoScroll = _autoScrollEnabled && RunState == LongScreenshotRunState.Running;
+          retryAutoFrame = isAutoScroll && _autoMismatchRetries > 0;
           scrollTarget = _region;
+          wheelDelta = isAutoScroll && !retryAutoFrame ? _autoScrollController.GetWheelDelta(scrollTarget.Height) : 0;
         }
 
-        if (isAutoScroll)
+        if (isAutoScroll && !retryAutoFrame)
         {
-          SendAutoScrollInput(scrollTarget, wheelNotches);
+          if (!_scrollInput.TryScroll(scrollTarget, wheelDelta))
+          {
+            lock (_syncRoot)
+            {
+              if (RunState == LongScreenshotRunState.Running && !_stopRequested)
+              {
+                _autoScrollEnabled = false;
+                RunState = LongScreenshotRunState.Paused;
+                RaiseProgressLocked("LongScreenshot_Status_AutoScrollUnavailable", null);
+              }
+            }
+            continue;
+          }
           NotifyScrollAttempt();
         }
 
         await Task.Delay(frameIntervalMs, ct);
 
-        if (Interlocked.Read(ref _scrollAttempts) == _processedScrollAttempts)
+        if (Interlocked.Read(ref _scrollAttempts) == _processedScrollAttempts && !retryAutoFrame)
         {
           continue;
         }
@@ -583,7 +630,9 @@ public sealed class LongScreenshotSession : IDisposable
           captureRegion = _region;
         }
 
-        using var currentFrame = CaptureFrameWithHooks(captureRegion);
+        using var currentFrame = isAutoScroll
+          ? await LongScreenshotFrameStabilizer.CaptureAsync(() => CaptureFrameWithHooks(captureRegion), ct)
+          : CaptureFrameWithHooks(captureRegion);
         if (currentFrame is null)
         {
           stopReason = LongScreenshotStopReason.Error;
@@ -667,7 +716,8 @@ public sealed class LongScreenshotSession : IDisposable
     GrayFrame frameGray,
     int overlapPx,
     LongScreenshotMarkerStatus markerStatus,
-    double madPercent)
+    double madPercent,
+    int trimPreviousBottomPx = 0)
   {
     var appendHeight = frame.Height - overlapPx;
     if (appendHeight <= 0)
@@ -678,6 +728,7 @@ public sealed class LongScreenshotSession : IDisposable
     var appendRect = new WinRect(0, overlapPx, frame.Width, appendHeight);
     var appendedSegment = frame.Clone(appendRect, PixelFormat.Format32bppArgb);
     LongScreenshotFrameMatcher.RemoveRepeatedSidebars(appendedSegment, frame, _fixedLeftPx, _fixedRightPx);
+    TrimPreviousTailLocked(trimPreviousBottomPx);
     _segments.Add(appendedSegment);
 
     _totalHeight += appendHeight;
@@ -687,6 +738,23 @@ public sealed class LongScreenshotSession : IDisposable
 
     AddMarkerLocked(markerStatus, madPercent);
     return true;
+  }
+
+  private void TrimPreviousTailLocked(int pixels)
+  {
+    while (pixels > 0 && _segments.Count > 0)
+    {
+      var index = _segments.Count - 1;
+      var previous = _segments[index];
+      var trim = Math.Min(pixels, previous.Height);
+      if (trim == previous.Height)
+        _segments.RemoveAt(index);
+      else
+        _segments[index] = previous.Clone(new WinRect(0, 0, previous.Width, previous.Height - trim), PixelFormat.Format32bppArgb);
+      previous.Dispose();
+      pixels -= trim;
+      _totalHeight -= trim;
+    }
   }
 
   private void AddMarkerLocked(LongScreenshotMarkerStatus status, double madPercent)
@@ -738,38 +806,6 @@ public sealed class LongScreenshotSession : IDisposable
     return min + (int)Math.Round((max - min) * clampedRatio);
   }
 
-  private static void SendAutoScrollInput(WinRect region, int wheelNotches)
-  {
-    try
-    {
-      var centerX = region.X + region.Width / 2;
-      var centerY = region.Y + region.Height / 2;
-      NativeMethods.SetCursorPos(centerX, centerY);
-
-      var inputs = new[]
-      {
-        new NativeMethods.INPUT
-        {
-          type = NativeMethods.INPUT_MOUSE,
-          u = new NativeMethods.INPUTUNION
-          {
-            mi = new NativeMethods.MOUSEINPUT
-            {
-              mouseData = unchecked((uint)(-120 * wheelNotches)),
-              dwFlags = NativeMethods.MOUSEEVENTF_WHEEL,
-            }
-          }
-        }
-      };
-
-      NativeMethods.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<NativeMethods.INPUT>());
-    }
-    catch
-    {
-      // best effort
-    }
-  }
-
   /// <summary>
   /// Invokes <see cref="BeforeCapture"/>, captures the screen region,
   /// then invokes <see cref="AfterCapture"/>.
@@ -791,7 +827,13 @@ public sealed class LongScreenshotSession : IDisposable
 
       try
       {
-        return CaptureFrame(region);
+        var frame = CaptureFrame(region);
+        if (frame is not null)
+        {
+          _scrollInput.Bind(region);
+          CapturedFrameObserver?.Invoke(frame);
+        }
+        return frame;
       }
       finally
       {

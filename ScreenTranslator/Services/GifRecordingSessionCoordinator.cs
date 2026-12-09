@@ -13,7 +13,7 @@ using WpfSaveFileDialog = Microsoft.Win32.SaveFileDialog;
 
 namespace ScreenTranslator.Services;
 
-public sealed class GifRecordingSessionCoordinator : IDisposable, IScreenshotRegionSession
+public sealed class GifRecordingSessionCoordinator : IDisposable, IScreenshotRecordingSession
 {
   private readonly AppSettings _settings;
   private readonly WinRect _captureRegion;
@@ -32,6 +32,10 @@ public sealed class GifRecordingSessionCoordinator : IDisposable, IScreenshotReg
   private CancellationTokenSource? _cancellationTokenSource;
   private bool _disposed;
   private bool _wasCanceled;
+  private bool _screenshotInteractionActive;
+  private TaskCompletionSource? _screenshotInteractionCompleted;
+
+  public bool IsRecording { get; private set; }
 
   public event Action? Closed;
 
@@ -55,7 +59,7 @@ public sealed class GifRecordingSessionCoordinator : IDisposable, IScreenshotReg
         new WpfGifMessageService(),
         new GifFileWriter(),
         new WpfUiDispatcher(),
-        new LongScreenshotInputHookServiceAdapter(new LongScreenshotInputHookService()))
+        new GifRecordingInputHookService())
   {
   }
 
@@ -92,6 +96,7 @@ public sealed class GifRecordingSessionCoordinator : IDisposable, IScreenshotReg
 
     _controlWindow.StopRequested += OnStopRequested;
     _controlWindow.CancelRequested += OnCancelRequested;
+    _controlWindow.KeyDisplayChanged += OnKeyDisplayChanged;
     _inputHooks.EscapePressed += OnEscapePressed;
   }
 
@@ -105,6 +110,7 @@ public sealed class GifRecordingSessionCoordinator : IDisposable, IScreenshotReg
     _cancellationTokenSource = new CancellationTokenSource();
 
     ConfigureRunnerCaptureHooks(HideOverlaysForCapture, ShowOverlaysAfterCapture);
+    _recordingRunner.KeyDisplayText = _inputHooks.GetKeyDisplayText;
     _recordingRunner.ProgressChanged += OnProgressChanged;
 
     _selectionFrameWindow.SetLocked(true);
@@ -113,9 +119,39 @@ public sealed class GifRecordingSessionCoordinator : IDisposable, IScreenshotReg
     _controlWindow.PositionNearSelection(_captureRegion, _dpiScaleX, _dpiScaleY);
     _controlWindow.UpdateProgress(TimeSpan.Zero);
     _controlWindow.Show();
-    _inputHooks.Install();
+    try
+    {
+      _inputHooks.Install();
+    }
+    catch (Exception)
+    {
+      _messageService.ShowWarning(
+        LocalizationService.GetString("GifRecording_Error_KeyboardHook", "Unable to start keyboard capture."),
+        LocalizationService.GetString("GifRecording_Title", "GIF Recording"));
+      Dispose();
+      return;
+    }
 
+    IsRecording = true;
     _ = RunAsync(_cancellationTokenSource.Token);
+  }
+
+  public void SetScreenshotInteractionActive(bool active)
+  {
+    if (active && !_screenshotInteractionActive)
+    {
+      _screenshotInteractionCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+    _screenshotInteractionActive = active;
+    if (!active)
+    {
+      _screenshotInteractionCompleted?.TrySetResult();
+    }
+  }
+
+  private void OnKeyDisplayChanged(bool enabled)
+  {
+    _inputHooks.KeyDisplayEnabled = enabled;
   }
 
   public void Focus()
@@ -136,13 +172,17 @@ public sealed class GifRecordingSessionCoordinator : IDisposable, IScreenshotReg
     }
 
     _disposed = true;
+    IsRecording = false;
+    _screenshotInteractionCompleted?.TrySetResult();
 
     _recordingRunner.ProgressChanged -= OnProgressChanged;
     _recordingRunner.BeforeCapture = null;
     _recordingRunner.AfterCapture = null;
+    _recordingRunner.KeyDisplayText = null;
 
     _controlWindow.StopRequested -= OnStopRequested;
     _controlWindow.CancelRequested -= OnCancelRequested;
+    _controlWindow.KeyDisplayChanged -= OnKeyDisplayChanged;
     _inputHooks.EscapePressed -= OnEscapePressed;
     _inputHooks.Dispose();
 
@@ -210,6 +250,7 @@ public sealed class GifRecordingSessionCoordinator : IDisposable, IScreenshotReg
 
   private void OnStopRequested()
   {
+    IsRecording = false;
     _controlWindow.SetStoppingHint();
     _recordingRunner.RequestStop();
   }
@@ -222,6 +263,12 @@ public sealed class GifRecordingSessionCoordinator : IDisposable, IScreenshotReg
 
   private void OnEscapePressed()
   {
+    // Check before posting: the screenshot may close on this same Esc key.
+    if (_screenshotInteractionActive || !IsRecording)
+    {
+      return;
+    }
+
     _uiDispatcher.BeginInvoke(() =>
     {
       if (_disposed)
@@ -238,7 +285,7 @@ public sealed class GifRecordingSessionCoordinator : IDisposable, IScreenshotReg
   {
     _uiDispatcher.BeginInvoke(() =>
     {
-      if (_disposed)
+      if (_disposed || !IsRecording)
       {
         return;
       }
@@ -279,8 +326,24 @@ public sealed class GifRecordingSessionCoordinator : IDisposable, IScreenshotReg
 
   private async Task CompleteRecordingAsync(GifCaptureResult result)
   {
+    IsRecording = false;
+    _inputHooks.Uninstall();
     try
     {
+      _controlWindow.SetStoppingHint();
+      // The full-screen screenshot is topmost. Finish it before opening a save dialog.
+      while (_screenshotInteractionActive && !_disposed)
+      {
+        if (_screenshotInteractionCompleted is not null)
+        {
+          await _screenshotInteractionCompleted.Task;
+        }
+      }
+      if (_disposed)
+      {
+        return;
+      }
+
       if (!ShouldEncodeResult(result, _wasCanceled))
       {
         if (!_wasCanceled && !string.IsNullOrWhiteSpace(result.ErrorMessage))
@@ -293,6 +356,8 @@ public sealed class GifRecordingSessionCoordinator : IDisposable, IScreenshotReg
         return;
       }
 
+      _selectionFrameWindow.Hide();
+      _controlWindow.Hide();
       var savePath = _saveDialogService.ShowSaveDialog(
         GetSafeSaveDirectory(),
         BuildDefaultFileName(DateTime.Now),
@@ -303,9 +368,17 @@ public sealed class GifRecordingSessionCoordinator : IDisposable, IScreenshotReg
         return;
       }
 
+      _controlWindow.SetEncodingHint();
+      _controlWindow.Show();
+
       var bytes = await Task.Run(
         () => _encodingRunner.Encode(result.Frames, GifRecordingDefaults.FrameIntervalMs))
         .ConfigureAwait(false);
+
+      if (_disposed || _wasCanceled)
+      {
+        return;
+      }
 
       try
       {
@@ -320,6 +393,18 @@ public sealed class GifRecordingSessionCoordinator : IDisposable, IScreenshotReg
             LocalizationService.GetString("GifRecording_Title", "GIF Recording"));
         });
       }
+    }
+    catch (Exception)
+    {
+      _uiDispatcher.BeginInvoke(() =>
+      {
+        if (!_disposed)
+        {
+          _messageService.ShowWarning(
+            LocalizationService.GetString("GifRecording_Error_SaveFailed", "Failed to save GIF."),
+            LocalizationService.GetString("GifRecording_Title", "GIF Recording"));
+        }
+      });
     }
     finally
     {
@@ -366,6 +451,7 @@ public sealed class GifRecordingSessionCoordinator : IDisposable, IScreenshotReg
   {
     Action? BeforeCapture { get; set; }
     Action? AfterCapture { get; set; }
+    Func<string?>? KeyDisplayText { get; set; }
     event Action<GifRecordingProgress>? ProgressChanged;
     void RequestStop();
     Task<GifCaptureResult> RecordAsync(WinRect region, CancellationToken cancellationToken);
@@ -390,10 +476,12 @@ public sealed class GifRecordingSessionCoordinator : IDisposable, IScreenshotReg
   {
     event Action? StopRequested;
     event Action? CancelRequested;
+    event Action<bool>? KeyDisplayChanged;
     bool IsVisible { get; }
     bool PositionNearSelection(WinRect captureRegion, double dpiScaleX, double dpiScaleY);
     void UpdateProgress(TimeSpan elapsed);
     void SetStoppingHint();
+    void SetEncodingHint() => SetStoppingHint();
     void Show();
     void Hide();
     void Close();
@@ -424,6 +512,8 @@ public sealed class GifRecordingSessionCoordinator : IDisposable, IScreenshotReg
   internal interface IGifInputHookService : IDisposable
   {
     event Action? EscapePressed;
+    bool KeyDisplayEnabled { get; set; }
+    string? GetKeyDisplayText();
     void Install();
     void Uninstall();
   }
@@ -447,6 +537,12 @@ public sealed class GifRecordingSessionCoordinator : IDisposable, IScreenshotReg
     {
       get => _service.AfterCapture;
       set => _service.AfterCapture = value;
+    }
+
+    public Func<string?>? KeyDisplayText
+    {
+      get => _service.KeyDisplayText;
+      set => _service.KeyDisplayText = value;
     }
 
     public event Action<GifRecordingProgress>? ProgressChanged
@@ -539,6 +635,12 @@ public sealed class GifRecordingSessionCoordinator : IDisposable, IScreenshotReg
       remove => _window.CancelRequested -= value;
     }
 
+    public event Action<bool>? KeyDisplayChanged
+    {
+      add => _window.KeyDisplayChanged += value;
+      remove => _window.KeyDisplayChanged -= value;
+    }
+
     public bool IsVisible => _window.IsVisible;
 
     public bool PositionNearSelection(WinRect captureRegion, double dpiScaleX, double dpiScaleY)
@@ -554,6 +656,11 @@ public sealed class GifRecordingSessionCoordinator : IDisposable, IScreenshotReg
     public void SetStoppingHint()
     {
       _window.SetStoppingHint();
+    }
+
+    public void SetEncodingHint()
+    {
+      _window.SetEncodingHint();
     }
 
     public void Show()
@@ -635,37 +742,6 @@ public sealed class GifRecordingSessionCoordinator : IDisposable, IScreenshotReg
       }
 
       _ = dispatcher.BeginInvoke(callback);
-    }
-  }
-
-  private sealed class LongScreenshotInputHookServiceAdapter : IGifInputHookService
-  {
-    private readonly LongScreenshotInputHookService _service;
-
-    public LongScreenshotInputHookServiceAdapter(LongScreenshotInputHookService service)
-    {
-      _service = service;
-    }
-
-    public event Action? EscapePressed
-    {
-      add => _service.EscapePressed += value;
-      remove => _service.EscapePressed -= value;
-    }
-
-    public void Install()
-    {
-      _service.Install();
-    }
-
-    public void Uninstall()
-    {
-      _service.Uninstall();
-    }
-
-    public void Dispose()
-    {
-      _service.Dispose();
     }
   }
 

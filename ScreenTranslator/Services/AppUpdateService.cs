@@ -78,20 +78,22 @@ public sealed class AppUpdateService : IDisposable
       if (previous.Phase is AppUpdatePhase.Ready or AppUpdatePhase.Installing)
         return;
 
-      SetStatus(new(AppUpdatePhase.Checking, previous.Release));
+      SetStatus(new(AppUpdatePhase.Checking, previous.Release, LatestVersion: previous.LatestVersion, LatestNotes: previous.LatestNotes));
       using var timeout = CreateTimeout(ct, TimeSpan.FromSeconds(30));
       using var request = CreateRequest(new Uri(LatestReleaseUrl));
       request.Headers.Accept.ParseAdd("application/vnd.github+json");
       using var response = await _http.SendAsync(request, timeout.Token).ConfigureAwait(false);
       if (response.StatusCode == HttpStatusCode.NotFound)
       {
-        SetStatus(new(AppUpdatePhase.UpToDate));
+        SetStatus(new(AppUpdatePhase.UpToDate, LatestVersion: previous.LatestVersion, LatestNotes: previous.LatestNotes));
         return;
       }
       response.EnsureSuccessStatusCode();
       var json = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
-      var release = ParseRelease(json, CurrentVersion);
-      SetStatus(release is null ? new(AppUpdatePhase.UpToDate) : new(AppUpdatePhase.Available, release));
+      var (release, latestVersion, latestNotes) = ParseLatestReleaseInfo(json, CurrentVersion);
+      SetStatus(release is null
+        ? new(AppUpdatePhase.UpToDate, LatestVersion: latestVersion, LatestNotes: latestNotes)
+        : new(AppUpdatePhase.Available, release, LatestVersion: latestVersion, LatestNotes: latestNotes));
     }
     catch (OperationCanceledException) when (ct.IsCancellationRequested || _lifetime.IsCancellationRequested)
     {
@@ -242,20 +244,29 @@ public sealed class AppUpdateService : IDisposable
     }
   }
 
-  internal static AppRelease? ParseRelease(string json, Version currentVersion)
+  internal static AppRelease? ParseRelease(string json, Version currentVersion) =>
+    ParseLatestReleaseInfo(json, currentVersion).Update;
+
+  internal static (AppRelease? Update, Version? LatestVersion, string? LatestNotes) ParseLatestReleaseInfo(
+    string json,
+    Version currentVersion)
   {
     using var doc = JsonDocument.Parse(json);
     var root = doc.RootElement;
     if (root.GetProperty("draft").GetBoolean() || root.GetProperty("prerelease").GetBoolean())
-      return null;
+      return (null, null, null);
     var tag = root.GetProperty("tag_name").GetString() ?? "";
     var text = tag.StartsWith('v') ? tag[1..] : tag;
     if (text.Split('.') is not [var major, var minor, var patch] ||
         !int.TryParse(major, out _) || !int.TryParse(minor, out _) || !int.TryParse(patch, out _) ||
         !Version.TryParse(text, out var version))
       throw new InvalidDataException("The release has an invalid version.");
+
+    var rawNotes = root.TryGetProperty("body", out var body) ? body.GetString() ?? "" : "";
+    var notes = rawNotes.Length > 12000 ? rawNotes[..12000] : rawNotes;
+
     if (version <= currentVersion)
-      return null;
+      return (null, version, notes);
 
     var expectedName = $"transtools-{version}-setup.exe";
     foreach (var asset in root.GetProperty("assets").EnumerateArray())
@@ -273,10 +284,57 @@ public sealed class AppUpdateService : IDisposable
           uri.AbsolutePath != $"/kcto33/transtools/releases/download/{tag}/{expectedName}")
         throw new InvalidDataException("The release does not contain a verified installer.");
 
-      var notes = root.TryGetProperty("body", out var body) ? body.GetString() ?? "" : "";
-      return new(version, uri, size, digest[7..], notes.Length > 12000 ? notes[..12000] : notes);
+      var release = new AppRelease(version, uri, size, digest[7..], notes);
+      return (release, version, notes);
     }
     throw new InvalidDataException("The release installer is not available yet.");
+  }
+
+  internal static string? TryLoadEmbeddedReleaseNotes(Version version)
+  {
+    try
+    {
+      using var stream = typeof(AppUpdateService).Assembly.GetManifestResourceStream("ScreenTranslator.CHANGELOG.md");
+      if (stream is null)
+        return null;
+      using var reader = new StreamReader(stream);
+      return ExtractChangelogSection(reader.ReadToEnd(), version);
+    }
+    catch
+    {
+      return null;
+    }
+  }
+
+  internal static string? ExtractChangelogSection(string markdown, Version version)
+  {
+    if (string.IsNullOrWhiteSpace(markdown))
+      return null;
+
+    var build = Math.Max(0, version.Build);
+    var targetHeader = $"## v{version.Major}.{version.Minor}.{build}";
+    var capturing = false;
+    var lines = new List<string>();
+
+    foreach (var rawLine in markdown.Replace("\r\n", "\n").Split('\n'))
+    {
+      var trimmed = rawLine.TrimEnd();
+      if (trimmed.StartsWith(targetHeader, StringComparison.OrdinalIgnoreCase) &&
+          (trimmed.Length == targetHeader.Length || char.IsWhiteSpace(trimmed[targetHeader.Length])))
+      {
+        capturing = true;
+        continue;
+      }
+
+      if (capturing && trimmed.StartsWith("## v", StringComparison.OrdinalIgnoreCase))
+        break;
+
+      if (capturing)
+        lines.Add(trimmed);
+    }
+
+    var result = string.Join("\n", lines).Trim();
+    return string.IsNullOrWhiteSpace(result) ? null : result;
   }
 
   private HttpRequestMessage CreateRequest(Uri uri)

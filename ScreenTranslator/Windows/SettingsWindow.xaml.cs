@@ -166,6 +166,7 @@ public partial class SettingsWindow : Window
     LoadFromSettings();
     InitializeSkinControls();
     InitializeUpdateControls();
+    InitializeOcrModelControls();
   }
 
   internal static string NormalizeDisplayVersion(string? rawVersion)

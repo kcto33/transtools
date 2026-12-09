@@ -16,7 +16,9 @@ internal static class NativeMethods
   internal const int WM_MOUSEHWHEEL = 0x020E;
 
   internal const int WM_KEYDOWN = 0x0100;
+  internal const int WM_KEYUP = 0x0101;
   internal const int WM_SYSKEYDOWN = 0x0104;
+  internal const int WM_SYSKEYUP = 0x0105;
   internal const int WM_CLIPBOARDUPDATE = 0x031D;
   internal const int VK_LBUTTON = 0x01;
   internal const int VK_RBUTTON = 0x02;
@@ -210,6 +212,21 @@ internal static class NativeMethods
 
   [DllImport("user32.dll", EntryPoint = "WindowFromPoint")]
   internal static extern IntPtr GetWindowFromPoint(POINT point);
+
+  [DllImport("user32.dll", SetLastError = true)]
+  internal static extern bool IsWindowVisible(IntPtr hwnd);
+
+  [DllImport("user32.dll")]
+  internal static extern IntPtr GetWindow(IntPtr hwnd, uint command);
+
+  [DllImport("user32.dll", SetLastError = true)]
+  internal static extern bool ScreenToClient(IntPtr hwnd, ref POINT point);
+
+  [DllImport("user32.dll")]
+  internal static extern IntPtr ChildWindowFromPointEx(IntPtr parent, POINT point, uint flags);
+
+  [DllImport("user32.dll", EntryPoint = "PostMessageW", SetLastError = true)]
+  internal static extern bool PostMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
 
   [DllImport("user32.dll")]
   internal static extern bool SetForegroundWindow(IntPtr hWnd);

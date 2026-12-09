@@ -333,6 +333,46 @@ public sealed class AppUpdateServiceTests
     Assert.Equal(before, File.ReadAllText(path));
   }
 
+  [Fact]
+  public async Task UpToDateCheck_PreservesLatestVersionAndReleaseNotes()
+  {
+    using var http = new HttpClient(new StubHandler((_, _) =>
+      Task.FromResult(JsonResponse(ReleaseJson("v1.0.14")))));
+    using var service = new AppUpdateService(http, new Version(1, 0, 14), CreateTestDirectory());
+
+    await service.CheckAsync();
+
+    Assert.Equal(AppUpdatePhase.UpToDate, service.Status.Phase);
+    Assert.Null(service.Status.Release);
+    Assert.Equal(new Version(1, 0, 14), service.Status.LatestVersion);
+    Assert.Equal("Update test release notes", service.Status.LatestNotes);
+  }
+
+  [Fact]
+  public void ExtractChangelogSection_AndEmbeddedNotes_ReturnMatchingVersionSection()
+  {
+    const string markdown = """
+      # Changelog
+
+      ## v1.0.15 (2026-12-10)
+      - Next change
+
+      ## v1.0.14 (2026-12-08)
+      ### Heading
+      - **Item**: detail
+
+      ## v1.0.13 (2026-12-07)
+      - Older change
+      """;
+
+    var extracted = AppUpdateService.ExtractChangelogSection(markdown, new Version(1, 0, 14));
+    Assert.Equal("### Heading\n- **Item**: detail", extracted);
+
+    var embedded = AppUpdateService.TryLoadEmbeddedReleaseNotes(new Version(1, 0, 14));
+    Assert.False(string.IsNullOrWhiteSpace(embedded));
+    Assert.Contains("双层悬浮图标工具栏", embedded);
+  }
+
   private static HttpClient CreateHttp(byte[] bytes, bool claimExpectedSize = false) => new(new StubHandler((request, _) =>
   {
     if (request.RequestUri!.Host == "api.github.com") return Task.FromResult(JsonResponse(ReleaseJson()));

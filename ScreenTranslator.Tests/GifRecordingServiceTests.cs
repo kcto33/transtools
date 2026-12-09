@@ -12,6 +12,37 @@ namespace ScreenTranslator.Tests;
 public sealed class GifRecordingServiceTests
 {
   [Fact]
+  public async Task RecordAsync_EmbedsCurrentKeysInFrames_AndStopsEmbeddingWhenDisabled()
+  {
+    var captureCount = 0;
+    var keysEnabled = true;
+    GifRecordingService? service = null;
+    service = new GifRecordingService(
+      captureFrame: _ =>
+      {
+        if (++captureCount == 2) service!.RequestStop();
+        return GifKeyDisplayTests.CreateWhiteFrame(320, 180);
+      },
+      delayAsync: (_, _) =>
+      {
+        keysEnabled = false;
+        return Task.CompletedTask;
+      })
+    {
+      KeyDisplayText = () => keysEnabled ? "Ctrl + C" : null,
+    };
+
+    var result = await service.RecordAsync(new Rectangle(0, 0, 320, 180), CancellationToken.None);
+    Assert.Equal(2, result.Frames.Count);
+    Assert.Contains(GifKeyDisplayTests.ReadPixels(result.Frames[0]), value => value < 100);
+    Assert.All(GifKeyDisplayTests.ReadPixels(result.Frames[1]), value => Assert.Equal((byte)255, value));
+    var bytes = new GifEncodingService().Encode(result.Frames, GifRecordingDefaults.FrameIntervalMs);
+    using var stream = new System.IO.MemoryStream(bytes);
+    var decoded = new GifBitmapDecoder(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+    Assert.Equal(2, decoded.Frames.Count);
+  }
+
+  [Fact]
   public async Task RecordAsync_Stops_When_Max_Attempts_Is_Reached_And_Reports_Calls()
   {
     var captureCalls = 0;

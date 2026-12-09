@@ -31,6 +31,88 @@ public sealed class LongScreenshotStitchingTests
   }
 
   [Fact]
+  public void Session_AnchorsTheJoin_WhenEarlierPostsChangeHeightBetweenFrames()
+  {
+    using var document = CreateDocument();
+    using var session = CreateSession();
+    using var first = Capture(document, 0);
+    using var next = Capture(document, 47);
+    using (var reflowedTop = document.Clone(new Rectangle(0, 55, document.Width, 100), PixelFormat.Format32bppArgb))
+    using (var graphics = Graphics.FromImage(next))
+      graphics.DrawImageUnscaled(reflowedTop, 0, 0);
+
+    var match = LongScreenshotFrameMatcher.Match(LongScreenshotFrameMatcher.Read(first), LongScreenshotFrameMatcher.Read(next));
+    Assert.True(match.IsMatch, $"error={match.MadPercent}");
+    Assert.True(match.UsedTailAnchor);
+    Assert.Equal(first.Height - 47, match.OverlapPx);
+    session.InitializeBaseline(first);
+    Assert.Null(session.ProcessCapturedFrame(next, isAutoScrolling: true));
+    session.FinishSession(LongScreenshotStopReason.CompletedByUser);
+
+    var result = Assert.IsType<LongScreenshotResult>(session.GetResult());
+    using var expected = document.Clone(new Rectangle(0, 0, document.Width, 287), PixelFormat.Format32bppArgb);
+    Assert.Equal(ReadPixels(expected), ReadPixels(Assert.IsAssignableFrom<BitmapSource>(result.Image)));
+  }
+
+  [Fact]
+  public void Session_ReplacesAnUnstableTailAcrossSeveralSmallSegments_WithoutDuplicatingRows()
+  {
+    using var document = CreateDocument();
+    using var session = CreateSession();
+    using (var first = Capture(document, 0)) session.InitializeBaseline(first);
+    foreach (var top in new[] { 1, 4, 17 })
+    {
+      using var frame = Capture(document, top);
+      Assert.Null(session.ProcessCapturedFrame(frame, isAutoScrolling: false));
+    }
+    using var previous = Capture(document, 17);
+    using var next = Capture(document, 64);
+    using (var reflowedTop = document.Clone(new Rectangle(0, 72, document.Width, 70), PixelFormat.Format32bppArgb))
+    using (var graphics = Graphics.FromImage(next))
+    {
+      graphics.DrawImageUnscaled(reflowedTop, 0, 0);
+      graphics.FillRectangle(Brushes.White, 0, 167, document.Width, 26);
+      using var font = new Font("Segoe UI", 10);
+      graphics.DrawString("Updated row after loading", font, Brushes.Black, 8, 173);
+    }
+    var match = LongScreenshotFrameMatcher.Match(LongScreenshotFrameMatcher.Read(previous), LongScreenshotFrameMatcher.Read(next));
+    Assert.True(match.IsMatch, $"{match}");
+    Assert.True(match.TrimPreviousBottomPx > 17, $"{match}");
+    Assert.Equal(47, next.Height - match.OverlapPx - match.TrimPreviousBottomPx);
+    Assert.Null(session.ProcessCapturedFrame(next, isAutoScrolling: false));
+    session.FinishSession(LongScreenshotStopReason.CompletedByUser);
+
+    using var expected = new Bitmap(document.Width, 304, PixelFormat.Format32bppArgb);
+    using (var graphics = Graphics.FromImage(expected))
+    {
+      var prefixHeight = 257 - match.TrimPreviousBottomPx;
+      using var prefix = document.Clone(new Rectangle(0, 0, document.Width, prefixHeight), PixelFormat.Format32bppArgb);
+      using var suffix = next.Clone(new Rectangle(0, match.OverlapPx, next.Width, next.Height - match.OverlapPx), PixelFormat.Format32bppArgb);
+      graphics.DrawImageUnscaled(prefix, 0, 0);
+      graphics.DrawImageUnscaled(suffix, 0, prefixHeight);
+    }
+    var result = Assert.IsType<LongScreenshotResult>(session.GetResult());
+    Assert.Equal(304, result.TotalHeightPx);
+    Assert.Equal(ReadPixels(expected), ReadPixels(Assert.IsAssignableFrom<BitmapSource>(result.Image)));
+  }
+
+  [Fact]
+  public void Matcher_RejectsAnAmbiguousRepeatedTail()
+  {
+    using var document = new Bitmap(300, 1600, PixelFormat.Format32bppArgb);
+    using (var graphics = Graphics.FromImage(document))
+    {
+      graphics.Clear(Color.White);
+      using var font = new Font("Segoe UI", 10);
+      for (var y = 0; y < document.Height; y += 40)
+        graphics.DrawString("Reply 1   Like 1", font, Brushes.Gray, 8, y);
+    }
+    using var first = Capture(document, 0);
+    using var next = Capture(document, 47);
+    Assert.False(LongScreenshotFrameMatcher.Match(LongScreenshotFrameMatcher.Read(first), LongScreenshotFrameMatcher.Read(next)).IsMatch);
+  }
+
+  [Fact]
   public void Matcher_DetectsScrollingText_WhenBothBottomStripsAreBlank()
   {
     using var document = CreateDocument(sparse: true);
@@ -172,12 +254,19 @@ public sealed class LongScreenshotStitchingTests
     using var session = CreateSession();
     using var first = Capture(document, 0);
     session.InitializeBaseline(first);
-    session.SetAutoScroll(true);
     LongScreenshotProgress? progress = null;
     session.ProgressChanged += update => progress = update;
     for (var attempt = 0; attempt < 7; attempt++)
     {
+      session.SetAutoScroll(true);
       using var unrelated = CreateNoiseFrame(attempt);
+      for (var retry = 0; retry < 2; retry++)
+      {
+        Assert.Null(session.ProcessCapturedFrame(unrelated, isAutoScrolling: true));
+        Assert.Equal(LongScreenshotRunState.Running, session.RunState);
+        Assert.True(progress?.IsAutoScrolling);
+        Assert.Equal(attempt, progress!.Markers.Count(marker => marker.Status == LongScreenshotMarkerStatus.Failed));
+      }
       Assert.Null(session.ProcessCapturedFrame(unrelated, isAutoScrolling: true));
       Assert.Equal(LongScreenshotRunState.PendingFix, session.RunState);
       Assert.False(progress?.IsAutoScrolling);
@@ -187,11 +276,48 @@ public sealed class LongScreenshotStitchingTests
     Assert.Equal(LongScreenshotRunState.Running, session.RunState);
   }
 
+  [Fact]
+  public void Session_RetriesATransientAutomaticMismatch_WithoutLosingTheAcceptedBaseline()
+  {
+    using var document = CreateDocument();
+    using var session = CreateSession();
+    using var first = Capture(document, 0);
+    using var loading = CreateNoiseFrame(82);
+    using var settled = Capture(document, 47);
+    session.InitializeBaseline(first);
+    session.SetAutoScroll(true);
+
+    Assert.Null(session.ProcessCapturedFrame(loading, isAutoScrolling: true));
+    Assert.Equal(LongScreenshotRunState.Running, session.RunState);
+    Assert.Null(session.ProcessCapturedFrame(settled, isAutoScrolling: true));
+    session.FinishSession(LongScreenshotStopReason.CompletedByUser);
+
+    var result = Assert.IsType<LongScreenshotResult>(session.GetResult());
+    Assert.Equal(2, result.AcceptedFrames);
+    Assert.Equal(287, result.TotalHeightPx);
+    Assert.DoesNotContain(result.Markers, marker => marker.Status == LongScreenshotMarkerStatus.Failed);
+    using var expected = document.Clone(new Rectangle(0, 0, document.Width, 287), PixelFormat.Format32bppArgb);
+    Assert.Equal(ReadPixels(expected), ReadPixels(Assert.IsAssignableFrom<BitmapSource>(result.Image)));
+  }
+
+  [Fact]
+  public void Session_StillRequestsManualAlignmentImmediately_ForAManualScrollMismatch()
+  {
+    using var document = CreateDocument();
+    using var session = CreateSession();
+    using var first = Capture(document, 0);
+    using var unrelated = CreateNoiseFrame(3);
+    session.InitializeBaseline(first);
+
+    Assert.Null(session.ProcessCapturedFrame(unrelated, isAutoScrolling: false));
+    Assert.Equal(LongScreenshotRunState.PendingFix, session.RunState);
+  }
+
   [Theory]
   [InlineData(false, 5000, false)]
   [InlineData(true, 0, false)]
-  [InlineData(true, 1999, false)]
-  [InlineData(true, 2000, true)]
+  [InlineData(true, 4999, false)]
+  [InlineData(true, 5000, true)]
   public void BottomDetection_RequiresAutomaticScrollingAndAConfirmedUnchangedInterval(bool autoScroll, long duration, bool stop)
   {
     Assert.Equal(stop, LongScreenshotSession.ShouldAutoStopForNoChange(8, 3, 2, autoScroll, duration));

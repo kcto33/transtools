@@ -1,4 +1,5 @@
 ﻿using System.IO;
+using System.Net.Http;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -74,7 +75,11 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   private static readonly SolidColorBrush ColorUnselectedBorder = CreateFrozenBrush(WpfColor.FromArgb(85, 255, 255, 255));
   private static readonly SolidColorBrush MosaicPreviewBrush = CreateFrozenBrush(WpfColor.FromRgb(245, 158, 11));
 
+  private static readonly HttpClient SharedVisionOcrHttpClient = new();
+  private static readonly SolidColorBrush OcrFeedbackWarningBrush = CreateFrozenBrush(WpfColor.FromRgb(251, 191, 36));
+
   private readonly AppSettings _settings;
+  private readonly SharedAccessService? _sharedAccess;
   private readonly Action<BitmapSource, WinRect, double, double> _onPinRequested;
   private readonly Action? _onFreeformRequested;
   private readonly Action<WinRect, double, double>? _onLongScreenshotRequested;
@@ -112,6 +117,12 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   private double _dpiScaleY = 1.0;
   private bool _isSyncingOverlayBounds;
   private bool _isRunningOcr;
+  private bool _useAiOcr;
+  private bool _isDraggingOcrPanel;
+  private WpfPoint _ocrPanelDragStartPoint;
+  private WpfPoint _ocrPanelDragStartPosition;
+  private WpfPoint? _manualOcrPanelPosition;
+  private CancellationTokenSource? _ocrCts;
   private bool _isClosed;
 
   public ScreenshotOverlayWindow(
@@ -121,8 +132,29 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     Action<WinRect, double, double>? onLongScreenshotRequested = null,
     Action<WinRect, double, double>? onGifRecordingRequested = null,
     BitmapSource? initialCapturedScreen = null)
+    : this(
+      settings,
+      onPinRequested,
+      onFreeformRequested,
+      onLongScreenshotRequested,
+      onGifRecordingRequested,
+      initialCapturedScreen,
+      sharedAccess: null)
+  {
+  }
+
+  internal ScreenshotOverlayWindow(
+    AppSettings settings,
+    Action<BitmapSource, WinRect, double, double> onPinRequested,
+    Action? onFreeformRequested,
+    Action<WinRect, double, double>? onLongScreenshotRequested,
+    Action<WinRect, double, double>? onGifRecordingRequested,
+    BitmapSource? initialCapturedScreen,
+    SharedAccessService? sharedAccess)
   {
     _settings = settings;
+    _sharedAccess = sharedAccess;
+    _useAiOcr = !RapidOcrModelManager.Default.IsReady && QwenLookupClient.CanUseVisionOcr(settings, sharedAccess);
     _onPinRequested = onPinRequested;
     _onFreeformRequested = onFreeformRequested;
     _onLongScreenshotRequested = onLongScreenshotRequested;
@@ -130,6 +162,9 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     _capturedScreen = initialCapturedScreen;
 
     InitializeComponent();
+
+    BtnLongScreenshot.IsEnabled = _onLongScreenshotRequested is not null;
+    BtnGif.IsEnabled = _onGifRecordingRequested is not null;
 
     if (_capturedScreen is not null)
     {
@@ -190,6 +225,9 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   protected override void OnClosed(EventArgs e)
   {
     _isClosed = true;
+    _ocrCts?.Cancel();
+    _ocrCts?.Dispose();
+    _ocrCts = null;
     _lookupResult?.TrySetResult(_lookupOutput);
     _lookupOutput = [];
     base.OnClosed(e);
@@ -400,9 +438,11 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
   private void OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
   {
-    // Don't start a new selection if the user clicked on the toolbar.
-    if (ToolbarContainer.Visibility == Visibility.Visible &&
-        IsDescendant(ToolbarContainer, e.OriginalSource as DependencyObject))
+    // Don't start a new selection if the user clicked on the toolbar or OCR panel.
+    if ((ToolbarContainer.Visibility == Visibility.Visible &&
+         IsDescendant(ToolbarContainer, e.OriginalSource as DependencyObject)) ||
+        (OcrResultPanel.Visibility == Visibility.Visible &&
+         IsDescendant(OcrResultPanel, e.OriginalSource as DependencyObject)))
     {
       return;
     }
@@ -532,8 +572,46 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     e.Handled = true;
   }
 
+  private void OcrPanelHeader_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+  {
+    if (OcrResultPanel.Visibility != Visibility.Visible)
+    {
+      return;
+    }
+
+    if (e.OriginalSource is DependencyObject source &&
+        (IsDescendant(BtnOcrDownloadModel, source) || IsDescendant(BtnOcrMode, source) || IsDescendant(BtnOcrReExtract, source) || IsDescendant(BtnOcrClose, source)))
+    {
+      return;
+    }
+
+    _isDraggingOcrPanel = true;
+    _ocrPanelDragStartPoint = e.GetPosition(SelectionCanvas);
+    var currentLeft = Canvas.GetLeft(OcrResultPanel);
+    var currentTop = Canvas.GetTop(OcrResultPanel);
+    _ocrPanelDragStartPosition = new WpfPoint(
+      double.IsNaN(currentLeft) ? 0 : currentLeft,
+      double.IsNaN(currentTop) ? 0 : currentTop);
+    CaptureMouse();
+    e.Handled = true;
+  }
+
   private void OnMouseMove(object sender, WpfMouseEventArgs e)
   {
+    if (_isDraggingOcrPanel)
+    {
+      var current = e.GetPosition(SelectionCanvas);
+      var delta = current - _ocrPanelDragStartPoint;
+      var panelWidth = OcrResultPanel.ActualWidth > 0 ? OcrResultPanel.ActualWidth : OcrResultPanel.Width;
+      var panelHeight = OcrResultPanel.ActualHeight > 0 ? OcrResultPanel.ActualHeight : 220;
+      var clampedX = Math.Clamp(_ocrPanelDragStartPosition.X + delta.X, 8, Math.Max(8, Width - panelWidth - 8));
+      var clampedY = Math.Clamp(_ocrPanelDragStartPosition.Y + delta.Y, 8, Math.Max(8, Height - panelHeight - 8));
+      _manualOcrPanelPosition = new WpfPoint(clampedX, clampedY);
+      Canvas.SetLeft(OcrResultPanel, clampedX);
+      Canvas.SetTop(OcrResultPanel, clampedY);
+      return;
+    }
+
     if (_isDraggingToolbar)
     {
       var current = e.GetPosition(SelectionCanvas);
@@ -596,6 +674,13 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
   private void OnMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
   {
+    if (_isDraggingOcrPanel)
+    {
+      _isDraggingOcrPanel = false;
+      ReleaseMouseCapture();
+      return;
+    }
+
     if (_isDraggingToolbar)
     {
       _isDraggingToolbar = false;
@@ -1188,10 +1273,22 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
     if (e.ChangedButton == MouseButton.Right)
     {
+      if (OcrResultPanel.Visibility == Visibility.Visible &&
+          IsDescendant(OcrResultPanel, e.OriginalSource as DependencyObject))
+      {
+        return;
+      }
+
       if (AnnotationTextBox.Visibility == Visibility.Visible)
       {
         CancelTextAnnotation();
         Focus();
+        return;
+      }
+
+      if (OcrResultPanel.Visibility == Visibility.Visible)
+      {
+        CloseOcrPanel();
         return;
       }
 
@@ -1227,6 +1324,17 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
     if (AnnotationTextBox.IsKeyboardFocusWithin)
     {
+      return;
+    }
+
+    if (OcrResultTextBox.IsKeyboardFocusWithin)
+    {
+      if (e.Key == Key.Escape)
+      {
+        e.Handled = true;
+        CloseOcrPanel();
+      }
+
       return;
     }
 
@@ -1266,6 +1374,10 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
         CancelTextAnnotation();
         Focus();
       }
+      else if (OcrResultPanel.Visibility == Visibility.Visible)
+      {
+        CloseOcrPanel();
+      }
       else if (HasSelectedAnnotation())
       {
         ClearSelectedAnnotation();
@@ -1288,7 +1400,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
   private void OnSelectionMoveKeyChanged(object sender, WpfKeyEventArgs e)
   {
-    if (e.Key != Key.Space || !_isEditMode || AnnotationTextBox.IsKeyboardFocusWithin)
+    if (e.Key != Key.Space || !_isEditMode || AnnotationTextBox.IsKeyboardFocusWithin || OcrResultTextBox.IsKeyboardFocusWithin)
     {
       return;
     }
@@ -1367,12 +1479,163 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
   private void BtnOcr_Click(object sender, RoutedEventArgs e)
   {
-    TriggerOcrAndMaybeClose();
+    if (OcrResultPanel.Visibility == Visibility.Visible && !_isRunningOcr)
+    {
+      CloseOcrPanel();
+      return;
+    }
+
+    TriggerOcrAndShowPanel();
   }
 
-  private async void TriggerOcrAndMaybeClose()
+  private void BtnOcrReExtract_Click(object sender, RoutedEventArgs e)
   {
-    if (_isRunningOcr || _isClosingAction || _isClosed)
+    TriggerOcrAndShowPanel();
+  }
+
+  private void BtnOcrMode_Click(object sender, RoutedEventArgs e)
+  {
+    if (!QwenLookupClient.CanUseVisionOcr(_settings, _sharedAccess))
+    {
+      return;
+    }
+
+    _useAiOcr = !_useAiOcr;
+    UpdateOcrModeButtonState();
+    TriggerOcrAndShowPanel();
+  }
+
+  private async void BtnOcrDownloadModel_Click(object sender, RoutedEventArgs e)
+  {
+    if (_isClosed)
+    {
+      return;
+    }
+
+    _ocrCts?.Cancel();
+    _ocrCts?.Dispose();
+    var cts = new CancellationTokenSource();
+    _ocrCts = cts;
+
+    BtnOcrDownloadModel.IsEnabled = false;
+    BtnOcrReExtract.IsEnabled = false;
+    var progress = new Progress<RapidOcrDownloadProgress>(p =>
+    {
+      if (_isClosed || cts.IsCancellationRequested)
+        return;
+
+      var percent = (int)Math.Round(Math.Clamp(p.ProgressFraction, 0, 1) * 100);
+      OcrFeedbackText.Text = string.Format(
+        LocalizationService.GetString("Screenshot_OcrPanel_DownloadingModel", "Downloading PP-OCRv5 ({0}%)..."),
+        percent);
+      OcrFeedbackText.Foreground = ActiveToolForeground;
+    });
+
+    try
+    {
+      await RapidOcrModelManager.Default.EnsureDownloadedAsync(progress, cts.Token);
+      if (_isClosed || cts.IsCancellationRequested)
+        return;
+
+      RapidOcrEngineService.Shared.ResetEngine();
+      _useAiOcr = false;
+      UpdateOcrModeButtonState();
+      TriggerOcrAndShowPanel();
+    }
+    catch (OperationCanceledException)
+    {
+      // Cancelled by closing panel or starting a new extraction.
+    }
+    catch
+    {
+      if (!_isClosed)
+      {
+        BtnOcrDownloadModel.IsEnabled = true;
+        BtnOcrReExtract.IsEnabled = true;
+        OcrFeedbackText.Text = LocalizationService.GetString("Screenshot_OcrPanel_DownloadFailed", "Model download failed. Check network.");
+        OcrFeedbackText.Foreground = OcrFeedbackWarningBrush;
+      }
+    }
+  }
+
+  private void UpdateOcrModeButtonState()
+  {
+    var rapidReady = RapidOcrModelManager.Default.IsReady;
+    BtnOcrDownloadModel.Visibility = rapidReady ? Visibility.Collapsed : Visibility.Visible;
+    BtnOcrDownloadModel.IsEnabled = !rapidReady;
+
+    var aiAvailable = QwenLookupClient.CanUseVisionOcr(_settings, _sharedAccess);
+    BtnOcrMode.Visibility = aiAvailable ? Visibility.Visible : Visibility.Collapsed;
+    if (!aiAvailable)
+    {
+      return;
+    }
+
+    BtnOcrModeText.Text = _useAiOcr
+      ? LocalizationService.GetString("Screenshot_OcrPanel_ModeAi", "AI")
+      : rapidReady
+        ? "PP-OCRv5"
+        : LocalizationService.GetString("Screenshot_OcrPanel_ModeLocal", "Local");
+    ApplyToolButtonState(BtnOcrMode, _useAiOcr);
+  }
+
+  private void BtnOcrClose_Click(object sender, RoutedEventArgs e)
+  {
+    CloseOcrPanel();
+  }
+
+  private async void BtnOcrCopy_Click(object sender, RoutedEventArgs e)
+  {
+    var hasSelection = OcrResultTextBox.SelectionLength > 0;
+    var textToCopy = hasSelection ? OcrResultTextBox.SelectedText : OcrResultTextBox.Text;
+    if (string.IsNullOrWhiteSpace(textToCopy))
+    {
+      return;
+    }
+
+    if (!await ClipboardThread.TrySetTextAsync(textToCopy))
+    {
+      try { WpfClipboard.SetText(textToCopy); } catch { }
+    }
+
+    if (_isClosed)
+    {
+      return;
+    }
+
+    var copiedMessage = hasSelection
+      ? LocalizationService.GetString("Screenshot_OcrPanel_CopiedSelected", "Selected text copied")
+      : LocalizationService.GetString("Screenshot_OcrPanel_Copied", "Copied");
+    OcrFeedbackText.Text = $"✓ {copiedMessage}";
+    OcrFeedbackText.Foreground = CreateFrozenBrush(WpfColor.FromRgb(52, 211, 153));
+    await Task.Delay(1800);
+    if (!_isClosed && OcrResultPanel.Visibility == Visibility.Visible && OcrFeedbackText.Text == $"✓ {copiedMessage}")
+    {
+      ResetOcrFeedbackHint();
+    }
+  }
+
+  private void OcrResultTextBox_SelectionChanged(object sender, RoutedEventArgs e)
+  {
+    UpdateOcrCopyButtonState();
+  }
+
+  private void OcrResultTextBox_TextChanged(object sender, TextChangedEventArgs e)
+  {
+    UpdateOcrStats();
+    UpdateOcrCopyButtonState();
+  }
+
+  internal void ShowOcrResultForTesting(string text)
+  {
+    OpenOcrPanelWithResult(text);
+  }
+
+  private void TriggerOcrAndMaybeClose() => TriggerOcrAndShowPanel();
+
+  private async void TriggerOcrAndShowPanel()
+  {
+    if (_isClosingAction || _isClosed)
     {
       return;
     }
@@ -1384,52 +1647,271 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
       return;
     }
 
+    _ocrCts?.Cancel();
+    _ocrCts?.Dispose();
+    var cts = new CancellationTokenSource();
+    _ocrCts = cts;
+
     _isRunningOcr = true;
-    BtnOcr.IsEnabled = false;
-    ShowStatus(LocalizationService.GetString("Screenshot_Status_OcrRunning", "Extracting text..."));
+    BtnOcrReExtract.IsEnabled = false;
+    BtnOcrCopy.IsEnabled = false;
+    ApplyToolButtonState(BtnOcr, true);
+    UpdateOcrModeButtonState();
+
+    var aiAvailable = QwenLookupClient.CanUseVisionOcr(_settings, _sharedAccess);
+    var runAi = aiAvailable && _useAiOcr;
+
+    OcrResultTextBox.Text = string.Empty;
+    OcrStatsBadge.Visibility = Visibility.Collapsed;
+    OcrPlaceholderText.Text = runAi
+      ? LocalizationService.GetString("Screenshot_OcrPanel_RunningAi", "AI extracting text...")
+      : LocalizationService.GetString("Screenshot_Status_OcrRunning", "Extracting text...");
+    OcrPlaceholderText.Visibility = Visibility.Visible;
+    ResetOcrFeedbackHint();
+    OcrResultPanel.Visibility = Visibility.Visible;
+    PositionOcrPanel(_selectionBounds);
 
     try
     {
-      var text = await ExtractTextFromImageAsync(output, CancellationToken.None);
-      if (_isClosed)
+      string text;
+      var fellBackToLocal = false;
+
+      if (runAi)
+      {
+        try
+        {
+          text = await ExtractTextWithVisionAsync(
+            output,
+            _settings,
+            _sharedAccess,
+            partial =>
+            {
+              if (_isClosed || cts.IsCancellationRequested)
+              {
+                return;
+              }
+
+              _ = Dispatcher.BeginInvoke(() =>
+              {
+                if (_isClosed || cts.IsCancellationRequested || !ReferenceEquals(_ocrCts, cts))
+                {
+                  return;
+                }
+
+                OcrResultTextBox.Text = partial;
+                if (!string.IsNullOrWhiteSpace(partial))
+                {
+                  OcrPlaceholderText.Visibility = Visibility.Collapsed;
+                }
+              });
+            },
+            cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+          throw;
+        }
+        catch
+        {
+          fellBackToLocal = true;
+          text = await ExtractTextFromImageAsync(output, cts.Token);
+        }
+      }
+      else
+      {
+        text = await ExtractTextFromImageAsync(output, cts.Token);
+      }
+
+      if (_isClosed || cts.IsCancellationRequested)
       {
         return;
       }
 
-      if (string.IsNullOrWhiteSpace(text))
+      OpenOcrPanelWithResult(text);
+      if (fellBackToLocal)
       {
-        ShowStatus(LocalizationService.GetString("Screenshot_Status_OcrEmpty", "No text detected."));
-        return;
+        OcrFeedbackText.Text = LocalizationService.GetString("Screenshot_OcrPanel_FallbackLocal", "AI unavailable, fell back to local OCR");
+        OcrFeedbackText.Foreground = OcrFeedbackWarningBrush;
       }
-
-      if (!await ClipboardThread.TrySetTextAsync(text))
-      {
-        try { WpfClipboard.SetText(text); } catch { }
-      }
-
-      _isClosingAction = true;
-      ShowStatus(LocalizationService.GetString("Screenshot_Status_OcrCopied", "Text copied."));
-      await Task.Delay(450);
-      if (!_isClosed)
-      {
-        Close();
-      }
+    }
+    catch (OperationCanceledException)
+    {
+      // Replaced by newer extraction or panel closed.
     }
     catch
     {
-      if (!_isClosed)
+      if (!_isClosed && !cts.IsCancellationRequested)
       {
-        ShowStatus(LocalizationService.GetString("Screenshot_Status_OcrFailed", "Text extraction failed."));
+        OcrPlaceholderText.Text = LocalizationService.GetString("Screenshot_Status_OcrFailed", "Text extraction failed.");
+        OcrPlaceholderText.Visibility = Visibility.Visible;
       }
     }
     finally
     {
-      _isRunningOcr = false;
-      if (!_isClosed)
+      if (ReferenceEquals(_ocrCts, cts))
       {
-        BtnOcr.IsEnabled = true;
+        _isRunningOcr = false;
+        if (!_isClosed)
+        {
+          BtnOcrReExtract.IsEnabled = true;
+          UpdateOcrCopyButtonState();
+        }
       }
     }
+  }
+
+  private void OpenOcrPanelWithResult(string text)
+  {
+    OcrResultPanel.Visibility = Visibility.Visible;
+    ApplyToolButtonState(BtnOcr, true);
+    OcrResultTextBox.Text = text;
+    if (string.IsNullOrWhiteSpace(text))
+    {
+      OcrPlaceholderText.Text = LocalizationService.GetString("Screenshot_OcrPanel_Empty", "No text detected. Adjust selection and retry.");
+      OcrPlaceholderText.Visibility = Visibility.Visible;
+      OcrStatsBadge.Visibility = Visibility.Collapsed;
+    }
+    else
+    {
+      OcrPlaceholderText.Visibility = Visibility.Collapsed;
+      UpdateOcrStats();
+    }
+
+    ResetOcrFeedbackHint();
+    UpdateOcrCopyButtonState();
+    PositionOcrPanel(_selectionBounds);
+  }
+
+  private void CloseOcrPanel()
+  {
+    _ocrCts?.Cancel();
+    _isRunningOcr = false;
+    _isDraggingOcrPanel = false;
+    OcrResultPanel.Visibility = Visibility.Collapsed;
+    ApplyToolButtonState(BtnOcr, false);
+    if (!_isClosed)
+    {
+      Focus();
+    }
+  }
+
+  private void UpdateOcrStats()
+  {
+    var text = OcrResultTextBox.Text ?? string.Empty;
+    if (string.IsNullOrWhiteSpace(text))
+    {
+      OcrStatsBadge.Visibility = Visibility.Collapsed;
+      return;
+    }
+
+    var charCount = text.Replace("\r", "").Replace("\n", "").Length;
+    var lineCount = text.Replace("\r\n", "\n").Split('\n').Length;
+    OcrStatsText.Text = string.Format(
+      LocalizationService.GetString("Screenshot_OcrPanel_Stats", "{0} chars · {1} lines"),
+      charCount,
+      lineCount);
+    OcrStatsBadge.Visibility = Visibility.Visible;
+    OcrPlaceholderText.Visibility = Visibility.Collapsed;
+  }
+
+  private void UpdateOcrCopyButtonState()
+  {
+    var hasText = !string.IsNullOrWhiteSpace(OcrResultTextBox.Text);
+    var hasSelection = OcrResultTextBox.SelectionLength > 0;
+    BtnOcrCopy.IsEnabled = hasText && !_isRunningOcr;
+    BtnOcrCopyText.Text = hasSelection
+      ? LocalizationService.GetString("Screenshot_OcrPanel_CopySelected", "Copy selected")
+      : LocalizationService.GetString("Screenshot_OcrPanel_CopyAll", "Copy all");
+  }
+
+  private void ResetOcrFeedbackHint()
+  {
+    OcrFeedbackText.Text = LocalizationService.GetString("Screenshot_OcrPanel_Hint", "Select text to copy partially or edit directly");
+    OcrFeedbackText.Foreground = CreateFrozenBrush(WpfColor.FromRgb(148, 163, 184));
+  }
+
+  internal static WpfPoint CalculateOcrPanelPosition(Rect selectionBounds, WpfSize panelSize, WpfSize overlaySize)
+  {
+    const double margin = 12;
+    const double gap = 12;
+    var maxX = Math.Max(margin, overlaySize.Width - panelSize.Width - margin);
+    var maxY = Math.Max(margin, overlaySize.Height - panelSize.Height - margin);
+
+    if (selectionBounds.IsEmpty)
+    {
+      return new WpfPoint(maxX, margin);
+    }
+
+    // 1. Prefer right of selection
+    if (selectionBounds.Right + gap + panelSize.Width <= overlaySize.Width - margin)
+    {
+      return new WpfPoint(selectionBounds.Right + gap, Math.Clamp(selectionBounds.Top, margin, maxY));
+    }
+
+    // 2. Fallback to left of selection
+    if (selectionBounds.Left - gap - panelSize.Width >= margin)
+    {
+      return new WpfPoint(selectionBounds.Left - gap - panelSize.Width, Math.Clamp(selectionBounds.Top, margin, maxY));
+    }
+
+    // 3. Fallback below selection (leaving room for toolbar)
+    if (selectionBounds.Bottom + 64 + panelSize.Height <= overlaySize.Height - margin)
+    {
+      return new WpfPoint(Math.Clamp(selectionBounds.Left, margin, maxX), selectionBounds.Bottom + 64);
+    }
+
+    // 4. Inside top-right of overlay
+    return new WpfPoint(maxX, Math.Clamp(selectionBounds.Top + margin, margin, maxY));
+  }
+
+  private void PositionOcrPanel(Rect selectionBounds)
+  {
+    if (OcrResultPanel.Visibility != Visibility.Visible)
+    {
+      return;
+    }
+
+    OcrResultPanel.Measure(new WpfSize(OcrResultPanel.Width, double.PositiveInfinity));
+    var panelSize = new WpfSize(
+      OcrResultPanel.Width > 0 ? OcrResultPanel.Width : OcrResultPanel.DesiredSize.Width,
+      Math.Max(180, OcrResultPanel.DesiredSize.Height));
+    var overlaySize = new WpfSize(
+      Width > 0 ? Width : ActualWidth,
+      Height > 0 ? Height : ActualHeight);
+
+    if (_manualOcrPanelPosition is { } manual)
+    {
+      Canvas.SetLeft(OcrResultPanel, Math.Clamp(manual.X, 8, Math.Max(8, overlaySize.Width - panelSize.Width - 8)));
+      Canvas.SetTop(OcrResultPanel, Math.Clamp(manual.Y, 8, Math.Max(8, overlaySize.Height - panelSize.Height - 8)));
+      return;
+    }
+
+    var pos = CalculateOcrPanelPosition(selectionBounds, panelSize, overlaySize);
+    Canvas.SetLeft(OcrResultPanel, pos.X);
+    Canvas.SetTop(OcrResultPanel, pos.Y);
+  }
+
+  internal static async Task<string> ExtractTextWithVisionAsync(
+    BitmapSource image,
+    AppSettings settings,
+    SharedAccessService? sharedAccess,
+    Action<string>? onProgress,
+    CancellationToken ct)
+  {
+    ct.ThrowIfCancellationRequested();
+    var frozen = image.IsFrozen ? image : (BitmapSource)image.GetAsFrozen();
+    var pngBytes = await Task.Run(() => EncodePngBytes(frozen), ct).ConfigureAwait(false);
+    var client = new QwenLookupClient(SharedVisionOcrHttpClient, sharedAccess);
+    return await client.ExtractTextAsync(settings.Lookup, pngBytes, "image/png", onProgress, ct).ConfigureAwait(false);
+  }
+
+  private static byte[] EncodePngBytes(BitmapSource image)
+  {
+    var encoder = new PngBitmapEncoder();
+    encoder.Frames.Add(BitmapFrame.Create(image));
+    using var stream = new MemoryStream();
+    encoder.Save(stream);
+    return stream.ToArray();
   }
 
   internal static async Task<string> ExtractTextFromImageAsync(BitmapSource image, CancellationToken ct)
@@ -1697,7 +2179,9 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   private void UndoAnnotation_CanExecute(object sender, CanExecuteRoutedEventArgs e)
   {
     e.CanExecute = _isEditMode && !_isAnnotating && !_isDraggingAnnotation && !_isAdjustingSelection &&
-                   !IsDescendant(AnnotationTextBox, e.OriginalSource as DependencyObject) && _annotationSession?.Operations.Count > 0;
+                   !IsDescendant(AnnotationTextBox, e.OriginalSource as DependencyObject) &&
+                   !IsDescendant(OcrResultTextBox, e.OriginalSource as DependencyObject) &&
+                   _annotationSession?.Operations.Count > 0;
     e.Handled = true;
   }
 
@@ -2446,7 +2930,9 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     _isSelecting = false;
     _isDraggingToolbar = false;
     _manualToolbarPosition = null;
+    _manualOcrPanelPosition = null;
     _editingTextAnnotationIndex = -1;
+    CloseOcrPanel();
     ResetSelectionAdjustmentState();
     ResetAnnotationDragState();
     ClearSelectedAnnotation();
@@ -2632,7 +3118,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
   private void UpdateSelectionAdjustmentCursor(WpfPoint point)
   {
-    if (!_isEditMode || _isAnnotating || _isDraggingAnnotation || _isAdjustingSelection || _isSelecting || _isDraggingToolbar)
+    if (!_isEditMode || _isAnnotating || _isDraggingAnnotation || _isAdjustingSelection || _isSelecting || _isDraggingToolbar || _isDraggingOcrPanel)
     {
       return;
     }

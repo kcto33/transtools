@@ -53,17 +53,18 @@ Details:
 2) Drag to select a rectangle.
 3) Use the toolbar:
    - Pin: keep the captured image on screen (always on top).
-   - OCR: extract text from the selected region directly to the clipboard.
+   - OCR: open an editable text panel, with copy selected / copy all actions.
    - Copy: copy to clipboard.
    - Save: save to file.
-   - Long Screenshot: fixed-frame manual scroll stitching.
+   - Long Screenshot: fixed-frame manual or automatic scroll stitching.
+   - GIF: record actions inside the selected rectangle.
    - Freeform: switch to freeform capture.
    - Move: drag inside the selection to move it and its annotations without resizing.
    - Cancel: close the overlay.
 
 Shortcuts in rectangle mode:
 - `Enter` / `Ctrl+C`: copy selection.
-- `Ctrl+Shift+C`: extract text (OCR) from selection and copy to clipboard.
+- `Ctrl+Shift+C`: extract text (OCR) from selection and open the result panel.
 - `Ctrl+S`: save selection.
 - `Esc`: cancel.
 - Middle mouse button: pin the selection.
@@ -82,16 +83,31 @@ Pinned image window:
 - Right-click for Copy / Save / Close.
 - Double-click or `Esc` to close.
 
-## Long Screenshot (Manual Scroll Stitch)
+OCR result panel:
+- Drag or edit the panel contents, then copy selected text or all text. Closing it preserves the screenshot and annotations.
+- Switch between local and AI OCR when an AI service is configured. AI failures and timeouts fall back to local recognition.
+- Download or remove PP-OCRv5 Mobile offline models in Screenshot and Notes settings; the panel also offers a download action. Windows OCR remains available as a fallback.
+- Supported screenshot and translation flows use installed local models automatically. Loading and inference run in the background.
+
+## GIF recording
+
+1) Select a rectangular region and choose `GIF` in the screenshot toolbar.
+2) The screenshot hotkey remains available during recording. Selection and annotation appear in the GIF; `Esc` handles the screenshot first, leaving recording active.
+3) **Show keys** is enabled by default. The GIF displays the current key or shortcut at the bottom for about one second after release; toggle it off or on during recording.
+4) Stop recording or reach its duration limit, then choose a save location. If a screenshot is still open, finish it before the GIF save dialog appears.
+
+## Long Screenshot (Manual or Automatic Scroll Stitch)
 1) Press `Ctrl+Alt+S` to open screenshot mode.
 2) Drag a rectangle over the scrollable content area.
 3) Click `Long Screenshot` in the toolbar.
 4) The long screenshot session starts immediately:
-   - A fixed red frame indicates the capture area.
+   - A locked frame indicates the capture area.
    - A compact control bar appears near the frame.
    - A preview panel appears near the frame with current frame + stitched tail + match markers.
 5) During capture:
    - Scroll manually (mouse wheel / scrollbar / PageDown / Space) inside the selected app.
+   - Choose `Auto Scroll` for automatic capture. The app measures page movement before adjusting scroll steps to preserve overlap.
+   - Automatic scrolling sends messages to the original target window without moving the mouse. It pauses if that window becomes unavailable.
    - Manual capture stays active through unchanged frames; click `Stop` when finished.
    - Fixed side navigation is kept in the first viewport and omitted from subsequent appended frames.
    - `Pause`: switch to blue frame and adjust position/size.
@@ -111,9 +127,8 @@ Pinned image window:
 
 Notes:
 - Vertical stitching only in this version.
-- The app only processes frames after detected manual scroll attempts.
-- The app auto-stops when content no longer changes, and also respects safety limits.
-- Too many consecutive matching failures stop the session with partial output preserved.
+- Manual mode processes new frames after scroll input. Automatic mode waits for stable content and retries uncertain frames without scrolling again.
+- Automatic bottom detection requires at least five seconds of unchanged content. Frame and image-height limits still apply.
 
 ## Settings
 Open from the tray menu.
@@ -157,6 +172,7 @@ Bubble Style tab:
 ## Application updates
 
 - Open Settings > General > Application updates, or Check for updates in the tray menu, to view the newest release and its notes.
+- Release notes remain available when already up to date. Embedded notes for the current version are available offline.
 - Automatic checks run 10 seconds after startup and every 6 hours. The checkbox takes effect immediately. Checking does not download or close the app.
 - Download, install and restart shows download progress. Cancel download, or close Settings during downloading, to cancel; failures can be retried.
 - Downloads must pass SHA-256 and size verification. Settings are saved before installation; save, verification, or installer-start failures leave the app running.

@@ -34,6 +34,8 @@ public sealed class GifRecordingService
 
   public Action? AfterCapture { get; set; }
 
+  public Func<string?>? KeyDisplayText { get; set; }
+
   public event Action<GifRecordingProgress>? ProgressChanged;
 
   public void RequestStop()
@@ -70,6 +72,7 @@ public sealed class GifRecordingService
         try
         {
           var frame = _captureFrame(region) ?? throw new InvalidOperationException("captureFrame returned null.");
+          frame = GifKeyOverlayRenderer.Render(frame, KeyDisplayText?.Invoke());
           frames.Add(frame);
           consecutiveFailures = 0;
         }

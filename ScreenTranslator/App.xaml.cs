@@ -50,7 +50,7 @@ public partial class App : System.Windows.Application
 
     _clipboardHistory = new Services.ClipboardHistoryService(_settings.Settings.ClipboardHistoryMaxItems);
     _pasteHistory = new Services.PasteHistoryController(_settings, _clipboardHistory);
-    _screenshotController = new Services.ScreenshotController(_settings.Settings);
+    _screenshotController = new Services.ScreenshotController(_settings.Settings, _settings.SharedAccess);
     _floatingNotes = new Services.FloatingNoteController(_settings);
 
     _lookupLatency = LookupLatencyTracker.ForSettingsPath(_settings.SettingsPath);

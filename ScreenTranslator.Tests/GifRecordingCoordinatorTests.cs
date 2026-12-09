@@ -1,5 +1,6 @@
 using System.Threading;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -15,6 +16,66 @@ namespace ScreenTranslator.Tests;
 
 public sealed class GifRecordingCoordinatorTests
 {
+  [Fact]
+  public async Task DurationLimitDuringScreenshot_DefersSaveUntilScreenshotCloses_AndUninstallsKeyboardHook()
+  {
+    var fixture = new CoordinatorFixture();
+    var capture = new TaskCompletionSource<GifCaptureResult>();
+    var closed = new TaskCompletionSource();
+    var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    fixture.Coordinator.Closed += () => closed.TrySetResult();
+    fixture.ControlWindow.StoppingHintSet = () => stopped.TrySetResult();
+    fixture.SaveDialog.OnShow = () =>
+    {
+      Assert.False(fixture.SelectionFrame.IsVisible);
+      Assert.False(fixture.ControlWindow.IsVisible);
+    };
+    fixture.RecordingRunner.ResultTask = capture.Task;
+    fixture.Coordinator.Start();
+    fixture.Coordinator.SetScreenshotInteractionActive(true);
+    capture.SetResult(new GifCaptureResult([CreateFrame()], 240, true, null));
+    await stopped.Task.WaitAsync(TimeSpan.FromSeconds(2));
+    Assert.False(fixture.Coordinator.IsRecording);
+    Assert.True(fixture.InputHooks.UninstallCalled);
+    Assert.Equal(0, fixture.SaveDialog.CallCount);
+    fixture.Coordinator.SetScreenshotInteractionActive(false);
+    await closed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+    Assert.Equal(1, fixture.SaveDialog.CallCount);
+  }
+
+  [Fact]
+  public void EscapeDuringScreenshot_LeavesRecordingRunning_AndWorksAgainAfterScreenshotCloses()
+  {
+    var fixture = new CoordinatorFixture();
+    fixture.Coordinator.Start();
+    Assert.True(fixture.Coordinator.IsRecording);
+    fixture.Coordinator.SetScreenshotInteractionActive(true);
+    fixture.InputHooks.RaiseEscapePressed();
+    Assert.True(fixture.Coordinator.IsRecording);
+    Assert.False(fixture.InputHooks.DisposeCalled);
+
+    fixture.Coordinator.SetScreenshotInteractionActive(false);
+    fixture.InputHooks.RaiseEscapePressed();
+    Assert.False(fixture.Coordinator.IsRecording);
+    Assert.True(fixture.InputHooks.DisposeCalled);
+  }
+
+  [Fact]
+  public void DisplayToggle_ControlsFrameLabels_AndDisposeDetachesCallbacks()
+  {
+    var fixture = new CoordinatorFixture();
+    fixture.Coordinator.Start();
+    Assert.Equal("Ctrl + C", fixture.RecordingRunner.KeyDisplayText?.Invoke());
+    fixture.ControlWindow.RaiseKeyDisplayChanged(false);
+    Assert.Null(fixture.RecordingRunner.KeyDisplayText?.Invoke());
+    fixture.ControlWindow.RaiseKeyDisplayChanged(true);
+    Assert.Equal("Ctrl + C", fixture.RecordingRunner.KeyDisplayText?.Invoke());
+    fixture.Coordinator.Dispose();
+    Assert.Null(fixture.RecordingRunner.KeyDisplayText);
+    fixture.ControlWindow.RaiseKeyDisplayChanged(false);
+    Assert.True(fixture.InputHooks.KeyDisplayEnabled);
+  }
+
   [Fact]
   public void ConfigureCaptureHooks_AssignsBeforeAndAfterCaptureCallbacks()
   {
@@ -212,6 +273,37 @@ public sealed class GifRecordingCoordinatorTests
     Assert.Equal(0, fixture.FileWriter.CallCount);
   }
 
+  [Fact]
+  public void ControlWindow_UpdatesProgressFraction_AndEntersEncodingState()
+  {
+    WpfTestThread.Run(() =>
+    {
+      var window = new GifRecordingControlWindow();
+      try
+      {
+        var elapsedText = Assert.IsType<TextBlock>(window.FindName("ElapsedText"));
+        var timerPanel = Assert.IsType<StackPanel>(window.FindName("TimerPanel"));
+        var hintText = Assert.IsType<TextBlock>(window.FindName("HintText"));
+        var stopButton = Assert.IsType<Button>(window.FindName("StopButton"));
+
+        window.UpdateProgress(TimeSpan.FromSeconds(15));
+        Assert.Equal("00:15", elapsedText.Text);
+        Assert.Equal(Visibility.Visible, timerPanel.Visibility);
+        Assert.Equal(0.5, GifRecordingControlWindow.CalculateProgressFraction(TimeSpan.FromSeconds(15)), precision: 3);
+        Assert.True(stopButton.IsEnabled);
+
+        window.SetEncodingHint();
+        Assert.Equal(Visibility.Collapsed, timerPanel.Visibility);
+        Assert.Equal(Visibility.Visible, hintText.Visibility);
+        Assert.False(stopButton.IsEnabled);
+      }
+      finally
+      {
+        window.Close();
+      }
+    });
+  }
+
   private static BitmapSource CreateFrame()
   {
     var bitmap = new WriteableBitmap(2, 2, 96, 96, PixelFormats.Bgra32, null);
@@ -276,6 +368,7 @@ public sealed class GifRecordingCoordinatorTests
   {
     public Action? BeforeCapture { get; set; }
     public Action? AfterCapture { get; set; }
+    public Func<string?>? KeyDisplayText { get; set; }
     public event Action<GifRecordingProgress>? ProgressChanged;
     public int RequestStopCount { get; private set; }
     public Task<GifCaptureResult> ResultTask { get; set; } = new TaskCompletionSource<GifCaptureResult>().Task;
@@ -351,11 +444,13 @@ public sealed class GifRecordingCoordinatorTests
   {
     public event Action? StopRequested;
     public event Action? CancelRequested;
+    public event Action<bool>? KeyDisplayChanged;
 
     public bool IsVisible { get; private set; }
     public bool CloseCalled { get; private set; }
     public int PositionCalls { get; private set; }
     public int StoppingHintCount { get; private set; }
+    public Action? StoppingHintSet { get; set; }
     public List<TimeSpan> ProgressUpdates { get; } = [];
 
     public bool PositionNearSelection(WinRect captureRegion, double dpiScaleX, double dpiScaleY)
@@ -372,6 +467,7 @@ public sealed class GifRecordingCoordinatorTests
     public void SetStoppingHint()
     {
       StoppingHintCount++;
+      StoppingHintSet?.Invoke();
     }
 
     public void Show()
@@ -403,15 +499,21 @@ public sealed class GifRecordingCoordinatorTests
     {
       CancelRequested?.Invoke();
     }
+
+    public void RaiseKeyDisplayChanged(bool enabled) => KeyDisplayChanged?.Invoke(enabled);
   }
 
   private sealed class FakeSaveDialogService : GifRecordingSessionCoordinator.IGifSaveDialogService
   {
     public string? ResultPath { get; set; }
     public int CalledThreadId { get; private set; }
+    public int CallCount { get; private set; }
+    public Action? OnShow { get; set; }
 
     public string? ShowSaveDialog(string initialDirectory, string defaultFileName, string filter)
     {
+      OnShow?.Invoke();
+      CallCount++;
       CalledThreadId = Environment.CurrentManagedThreadId;
       return ResultPath;
     }
@@ -460,6 +562,8 @@ public sealed class GifRecordingCoordinatorTests
   private sealed class FakeInputHookService : GifRecordingSessionCoordinator.IGifInputHookService
   {
     public event Action? EscapePressed;
+    public bool KeyDisplayEnabled { get; set; } = true;
+    public string? GetKeyDisplayText() => KeyDisplayEnabled ? "Ctrl + C" : null;
 
     public bool InstallCalled { get; private set; }
     public bool UninstallCalled { get; private set; }

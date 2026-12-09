@@ -19,6 +19,7 @@ public sealed partial class SelectionFrameWindow : Window
   private double _dpiScaleX = 1.0;
   private double _dpiScaleY = 1.0;
   private bool _isLocked;
+  private bool _hasAppliedLockState;
   private bool _isExcludedFromCapture;
 
   public event Action<WinRect>? RegionChanged;
@@ -45,6 +46,10 @@ public sealed partial class SelectionFrameWindow : Window
 
   public void SetLocked(bool locked)
   {
+    if (_hasAppliedLockState && _isLocked == locked)
+      return;
+
+    _hasAppliedLockState = true;
     _isLocked = locked;
     FrameBorder.BorderBrush = new SolidColorBrush(GetFrameBorderColor(locked));
 

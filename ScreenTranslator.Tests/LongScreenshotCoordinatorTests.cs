@@ -1,3 +1,5 @@
+using System.Windows;
+using System.Windows.Controls;
 using ScreenTranslator.Models;
 using ScreenTranslator.Services;
 using ScreenTranslator.Windows;
@@ -138,5 +140,104 @@ public sealed class LongScreenshotCoordinatorTests
 
     Assert.True(invokedOnDispatcher);
     Assert.True(hookCalled);
+  }
+
+  [Fact]
+  public void ControlWindow_UpdatesMetrics_HidesDuplicateSkipInPendingFix_AndKeepsPreviewToggleInResultState()
+  {
+    WpfTestThread.Run(() =>
+    {
+      var window = new LongScreenshotControlWindow();
+      try
+      {
+        var pauseButton = Assert.IsType<Button>(window.FindName("PauseResumeButton"));
+        var skipButton = Assert.IsType<Button>(window.FindName("SkipButton"));
+        var togglePreview = Assert.IsType<Button>(window.FindName("TogglePreviewButton"));
+        var metricsBadge = Assert.IsType<Border>(window.FindName("MetricsBadge"));
+        var metricsText = Assert.IsType<TextBlock>(window.FindName("MetricsText"));
+
+        window.UpdateRunState(
+          LongScreenshotRunState.Running,
+          new LongScreenshotProgress
+          {
+            RunState = LongScreenshotRunState.Running,
+            AcceptedFrames = 3,
+            TotalHeightPx = 1840,
+            IsAutoScrolling = true,
+          },
+          new WinRect(0, 0, 400, 600));
+
+        Assert.Equal(Visibility.Visible, metricsBadge.Visibility);
+        Assert.Contains("3", metricsText.Text, StringComparison.Ordinal);
+        Assert.Contains("1840", metricsText.Text, StringComparison.Ordinal);
+        Assert.Equal(Visibility.Visible, pauseButton.Visibility);
+        Assert.Equal(Visibility.Collapsed, skipButton.Visibility);
+
+        // PendingFix should show only SkipButton (no duplicate PauseResumeButton)
+        window.UpdateRunState(
+          LongScreenshotRunState.PendingFix,
+          new LongScreenshotProgress
+          {
+            RunState = LongScreenshotRunState.PendingFix,
+            AcceptedFrames = 3,
+            TotalHeightPx = 1840,
+          },
+          new WinRect(0, 0, 400, 600));
+
+        Assert.Equal(Visibility.Collapsed, pauseButton.Visibility);
+        Assert.Equal(Visibility.Visible, skipButton.Visibility);
+
+        // Result state keeps TogglePreviewButton accessible when image exists
+        window.ShowResultState(
+          new LongScreenshotResult
+          {
+            StopReason = LongScreenshotStopReason.CompletedByUser,
+            CapturedFrames = 4,
+            AcceptedFrames = 3,
+            TotalHeightPx = 1840,
+          },
+          autoSavedPath: null,
+          hasImage: true);
+
+        Assert.Equal(Visibility.Visible, togglePreview.Visibility);
+      }
+      finally
+      {
+        window.Close();
+      }
+    });
+  }
+
+  [Fact]
+  public void PreviewWindow_InstantiatesStandalone_AndUpdatesProgressAndMarkers()
+  {
+    WpfTestThread.Run(() =>
+    {
+      var window = new LongScreenshotPreviewWindow();
+      try
+      {
+        var markerCanvas = Assert.IsType<Canvas>(window.FindName("MarkerCanvas"));
+        var metricsBadge = Assert.IsType<Border>(window.FindName("PreviewMetricsBadge"));
+
+        window.UpdateProgress(new LongScreenshotProgress
+        {
+          RunState = LongScreenshotRunState.PendingFix,
+          AcceptedFrames = 2,
+          TotalHeightPx = 1200,
+          Markers =
+          [
+            new LongScreenshotMarker(0, LongScreenshotMarkerStatus.Matched, 0.3, 1.2),
+            new LongScreenshotMarker(1, LongScreenshotMarkerStatus.Failed, 0.7, 18.5),
+          ],
+        });
+
+        Assert.Equal(Visibility.Visible, metricsBadge.Visibility);
+        Assert.Equal(2, markerCanvas.Children.Count);
+      }
+      finally
+      {
+        window.Close();
+      }
+    });
   }
 }

@@ -32,8 +32,6 @@ public sealed class LongScreenshotSessionCoordinator : IDisposable, IScreenshotR
   private WinRect _captureRegion;
   private bool _previewVisible = true;
   private bool _autoScrollEnabled;
-  private bool _hideSelectionFrameForCapture = false;
-  private bool _selectionFrameHiddenByCaptureHook;
   private bool _disposed;
 
   public event Action? Closed;
@@ -85,13 +83,13 @@ public sealed class LongScreenshotSessionCoordinator : IDisposable, IScreenshotR
     }
 
     _session = _serviceFactory.CreateSession(_captureRegion, _settings.LongScreenshot ?? new LongScreenshotSettings());
-    ConfigureCaptureHooks(_session, HideOverlaysForCapture, ShowOverlaysAfterCapture);
+    // The locked frame is a hollow native window outside the captured pixels.
+    // Keep it visible instead of hiding/showing it for every stability sample.
     _session.ProgressChanged += OnProgressChanged;
     _session.Completed += OnSessionCompleted;
 
     _selectionFrameWindow.SetLocked(true);
     _selectionFrameWindow.Show();
-    _hideSelectionFrameForCapture = true;
 
     _controlWindow.PositionNearSelection(_captureRegion, _dpiScaleX, _dpiScaleY);
     _controlWindow.Show();
@@ -354,22 +352,15 @@ public sealed class LongScreenshotSessionCoordinator : IDisposable, IScreenshotR
       _autoScrollEnabled = progress.IsAutoScrolling;
       _controlWindow.SetAutoScrollState(_autoScrollEnabled);
       _controlWindow.UpdateRunState(progress.RunState, progress, _captureRegion);
+      if (progress.StatusKey == "LongScreenshot_Status_AutoScrollUnavailable")
+        _controlWindow.SetHint(LocalizationService.GetString(progress.StatusKey));
       _previewWindow.UpdateProgress(progress);
 
-      if (progress.RunState == LongScreenshotRunState.Running)
+      if (progress.RunState is LongScreenshotRunState.Running or LongScreenshotRunState.Paused or LongScreenshotRunState.PendingFix)
       {
-        _selectionFrameWindow.SetLocked(true);
-        _selectionFrameWindow.Show();
-      }
-      else if (progress.RunState == LongScreenshotRunState.Paused)
-      {
-        _selectionFrameWindow.SetLocked(false);
-        _selectionFrameWindow.Show();
-      }
-      else if (progress.RunState == LongScreenshotRunState.PendingFix)
-      {
-        _selectionFrameWindow.SetLocked(true);
-        _selectionFrameWindow.Show();
+        _selectionFrameWindow.SetLocked(progress.RunState != LongScreenshotRunState.Paused);
+        if (!_selectionFrameWindow.IsVisible)
+          _selectionFrameWindow.Show();
       }
     });
   }
@@ -588,40 +579,4 @@ public sealed class LongScreenshotSessionCoordinator : IDisposable, IScreenshotR
     return false;
   }
 
-  /// <summary>
-  /// Hide overlay windows that would be captured as white rectangles
-  /// by CopyFromScreen / BitBlt.  Called on the UI thread from the
-  /// capture-loop's <see cref="LongScreenshotSession.BeforeCapture"/>.
-  /// </summary>
-  private void HideOverlaysForCapture()
-  {
-    if (_disposed)
-    {
-      return;
-    }
-
-    _selectionFrameHiddenByCaptureHook = false;
-    if (_hideSelectionFrameForCapture && _selectionFrameWindow.IsVisible)
-    {
-      _selectionFrameWindow.Hide();
-      _selectionFrameHiddenByCaptureHook = true;
-    }
-  }
-
-  /// <summary>
-  /// Restore overlays after the screen frame has been captured.
-  /// </summary>
-  private void ShowOverlaysAfterCapture()
-  {
-    if (_disposed)
-    {
-      return;
-    }
-
-    if (_selectionFrameHiddenByCaptureHook)
-    {
-      _selectionFrameWindow.Show();
-      _selectionFrameHiddenByCaptureHook = false;
-    }
-  }
 }

@@ -30,6 +30,12 @@ internal interface IScreenshotRegionSession : IDisposable
   void Focus();
 }
 
+internal interface IScreenshotRecordingSession : IScreenshotRegionSession
+{
+  bool IsRecording { get; }
+  void SetScreenshotInteractionActive(bool active);
+}
+
 /// <summary>
 /// Manages screenshot flow and pin windows.
 /// </summary>
@@ -50,6 +56,11 @@ public sealed class ScreenshotController
   private bool _lookupSelectionActive;
 
   public ScreenshotController(AppSettings settings)
+    : this(settings, sharedAccess: null)
+  {
+  }
+
+  internal ScreenshotController(AppSettings settings, SharedAccessService? sharedAccess)
     : this(
         settings,
         (appSettings, initialCapturedScreen, onPinRequested, onFreeformRequested, onLongScreenshotRequested, onGifRecordingRequested) =>
@@ -59,11 +70,13 @@ public sealed class ScreenshotController
             onFreeformRequested,
             onLongScreenshotRequested,
             onGifRecordingRequested,
-            initialCapturedScreen),
+            initialCapturedScreen,
+            sharedAccess: sharedAccess),
         (appSettings, onPinRequested) => new Windows.FreeformScreenshotWindow(
           appSettings,
           onPinRequested,
-          initialCapturedScreen: CaptureOverlayBackground(ScreenMetricsService.GetVirtualScreenBoundsPx())),
+          initialCapturedScreen: CaptureOverlayBackground(ScreenMetricsService.GetVirtualScreenBoundsPx()),
+          sharedAccess: sharedAccess),
         (appSettings, region, dpiScaleX, dpiScaleY, onPinRequested) =>
           new LongScreenshotSessionCoordinator(appSettings, region, dpiScaleX, dpiScaleY, onPinRequested),
         (appSettings, region, dpiScaleX, dpiScaleY, _) =>
@@ -107,9 +120,9 @@ public sealed class ScreenshotController
       return Task.CompletedTask;
     }
 
-    if (_gifRecordingSession is not null)
+    if (GifRecordingBlocksScreenshot())
     {
-      _gifRecordingSession.Focus();
+      _gifRecordingSession?.Focus();
       return Task.CompletedTask;
     }
 
@@ -130,6 +143,7 @@ public sealed class ScreenshotController
       return _overlayStartTask;
     }
 
+    (_gifRecordingSession as IScreenshotRecordingSession)?.SetScreenshotInteractionActive(true);
     _overlayStartTask = StartScreenshotCoreAsync();
     return _overlayStartTask;
   }
@@ -145,9 +159,9 @@ public sealed class ScreenshotController
       return;
     }
 
-    if (_gifRecordingSession is not null)
+    if (GifRecordingBlocksScreenshot())
     {
-      _gifRecordingSession.Focus();
+      _gifRecordingSession?.Focus();
       return;
     }
 
@@ -160,7 +174,12 @@ public sealed class ScreenshotController
     _overlayWindow?.Close();
 
     _freeformWindow = _freeformFactory(_settings, OnPinRequested);
-    _freeformWindow.Closed += (_, _) => _freeformWindow = null;
+    _freeformWindow.Closed += (_, _) =>
+    {
+      _freeformWindow = null;
+      UpdateRecordingScreenshotInteraction();
+    };
+    UpdateRecordingScreenshotInteraction();
     _freeformWindow.Show();
   }
 
@@ -309,9 +328,9 @@ public sealed class ScreenshotController
         return;
       }
 
-      if (_gifRecordingSession is not null)
+      if (GifRecordingBlocksScreenshot())
       {
-        _gifRecordingSession.Focus();
+        _gifRecordingSession?.Focus();
         return;
       }
 
@@ -332,15 +351,31 @@ public sealed class ScreenshotController
         initialCapturedScreen,
         OnPinRequested,
         StartFreeformScreenshot,
-        StartLongScreenshot,
-        StartGifRecording);
-      _overlayWindow.Closed += (_, _) => _overlayWindow = null;
+        _gifRecordingSession is null ? StartLongScreenshot : null,
+        _gifRecordingSession is null ? StartGifRecording : null);
+      _overlayWindow.Closed += (_, _) =>
+      {
+        _overlayWindow = null;
+        UpdateRecordingScreenshotInteraction();
+      };
       _overlayWindow.Show();
     }
     finally
     {
       _overlayStartTask = null;
+      UpdateRecordingScreenshotInteraction();
     }
+  }
+
+  private bool GifRecordingBlocksScreenshot()
+  {
+    return _gifRecordingSession is not null && _gifRecordingSession is not IScreenshotRecordingSession { IsRecording: true };
+  }
+
+  private void UpdateRecordingScreenshotInteraction()
+  {
+    (_gifRecordingSession as IScreenshotRecordingSession)?.SetScreenshotInteractionActive(
+      _overlayWindow is not null || _freeformWindow is not null || _overlayStartTask is { IsCompleted: false });
   }
 
   private static Task<BitmapSource?> CaptureInitialOverlayBackgroundAsync()

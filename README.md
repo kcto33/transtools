@@ -73,8 +73,11 @@ git push origin v1.0.3
 - Drag to select. Selection is clamped to the monitor where the gesture starts.
 - A translation bubble appears above the selected region.
 - Screenshot hotkey: `Ctrl+Alt+S`
+- While recording a GIF, the screenshot hotkey still opens selection and annotation. These actions appear in the GIF; `Esc` handles the screenshot first and leaves the recording running. Finish or cancel the screenshot to return to the recording controls.
+- GIF recordings show the current key or shortcut at the bottom of the image by default. Use **Show keys** on the recording toolbar to switch this off or on. Key labels remain for about one second after release.
 - Screenshot edit toolbar order: `Move`, `Rectangle`, `Arrow`, `Brush`, `Mosaic`, `Text`, `Undo`, `Clear`, `Long Screenshot`, `GIF`, `Redraw`, `Pin`, `OCR`, `Save`, `Cancel`, `Copy`
-- `Ctrl+Shift+C` (or the `OCR` toolbar button) extracts text from the selected screenshot region directly to the clipboard in both rectangular and freeform modes.
+- `Ctrl+Shift+C` (or the `OCR` toolbar button) opens an editable text panel in rectangular and freeform modes. Copy selected text or all text from the panel; closing it keeps the screenshot open.
+- OCR can use Windows OCR, optional PP-OCRv5 Mobile offline models, or AI recognition when configured. Download or remove offline models in Settings; AI failures and timeouts fall back to local OCR.
 - `Ctrl+Z` undoes the last annotation in rectangular and freeform screenshots. While editing text, it undoes text changes.
 - Drag the selection edges or handles to resize; annotations keep their screen positions and cropped portions reappear when expanded again.
 - Choose `Move` and drag inside the selection, or hold `Space` while dragging with any annotation tool, to move the selection and its annotations without changing its size.
@@ -116,7 +119,7 @@ git push origin v1.0.3
 
 ## Notes
 
-- OCR uses Windows built-in OCR (`Windows.Media.Ocr`) and defaults to English recognition.
+- Local OCR uses optional PP-OCRv5 Mobile models for supported languages, with Windows OCR (`Windows.Media.Ocr`) as a fallback. Model loading and inference run in the background.
 - Translation providers:
   - `mock`: returns original text
   - `youdao`: Youdao Text Translation API (requires AppId + Secret)

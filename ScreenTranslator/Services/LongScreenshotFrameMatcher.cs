@@ -7,7 +7,8 @@ namespace ScreenTranslator.Services;
 internal static class LongScreenshotFrameMatcher
 {
   internal sealed record Frame(int PixelWidth, int Width, int Height, int StrideX, byte[] Gray, byte[] Edges);
-  internal sealed record MatchResult(bool IsMatch, int OverlapPx, double MadPercent, int FixedLeftPx = 0, int FixedRightPx = 0);
+  internal sealed record MatchResult(bool IsMatch, int OverlapPx, double MadPercent, int FixedLeftPx = 0, int FixedRightPx = 0,
+    bool UsedTailAnchor = false, int TrimPreviousBottomPx = 0);
   private readonly record struct Score(double Error, int Features);
 
   internal static Frame Read(Bitmap bitmap)
@@ -101,13 +102,84 @@ internal static class LongScreenshotFrameMatcher
     var best = refined[0];
     var ambiguous = refined.Any(candidate => Math.Abs(candidate.Shift - best.Shift) > 3 &&
       candidate.Score.Error <= best.Score.Error + 0.15);
-    if (best.Score.Error > 6.0 || ambiguous)
+    var tail = best.Score.Error > 1.5 || ambiguous ? MatchTail(previous, current, ignored, maxShift, ct) : null;
+    var useTail = tail is not null;
+    var trimBottom = 0;
+    if (useTail)
+    {
+      best = (tail!.Value.Shift, tail.Value.Score);
+      trimBottom = tail.Value.Trim;
+    }
+    else if (best.Score.Error > 6.0 || ambiguous)
       return new MatchResult(false, current.Height - best.Shift, best.Score.Error);
 
     // A one-pixel scroll can leave tall letter stems looking stationary.
     var left = best.Shift < 24 ? 0 : FindFixedEdge(stationary, hasFeatures, previous, current, best.Shift, fromRight: false);
     var right = best.Shift < 24 ? 0 : FindFixedEdge(stationary, hasFeatures, previous, current, best.Shift, fromRight: true);
-    return new MatchResult(true, current.Height - best.Shift, best.Score.Error, left, right);
+    return new MatchResult(true, current.Height - best.Shift - trimBottom, best.Score.Error, left, right, useTail, trimBottom);
+  }
+
+  private static (int Shift, Score Score, int Trim)? MatchTail(Frame previous, Frame current, bool[] ignored, int maxShift, CancellationToken ct)
+  {
+    // Loaded/read posts can change height above the join. Anchor the bottom of
+    // the already accepted frame, which is exactly where new pixels are added.
+    const int tailRows = 80;
+    var anchorIgnored = (bool[])ignored.Clone();
+    for (var x = 0; x < anchorIgnored.Length; x++)
+    {
+      // Avatars and marginal post controls can animate or move independently
+      // of the paragraph being joined. Require an interior content anchor.
+      if (x < current.Width * 0.06 || x > current.Width * 0.75)
+        anchorIgnored[x] = true;
+    }
+    for (var trim = 0; trim <= Math.Min(240, current.Height / 3); trim += 32)
+    {
+      var end = current.Height - trim;
+      var start = Math.Max(1, end - tailRows);
+      if (!HasDistinctiveAnchor(previous, anchorIgnored, start, end))
+        continue;
+      var shiftLimit = Math.Min(maxShift, end - Math.Max(32, (int)(current.Height * 0.2)));
+      var candidates = new List<(int Shift, double Error)>();
+      for (var shift = 1; shift <= shiftLimit; shift++)
+      {
+        if (shift % 32 == 0) ct.ThrowIfCancellationRequested();
+        var score = CompareRange(previous, current, shift, anchorIgnored, 2, 2, Math.Max(1, start - shift), end - shift);
+        if (score.Features >= 24)
+          candidates.Add((shift, score.Error));
+      }
+      var refined = candidates.OrderBy(candidate => candidate.Error).ThenBy(candidate => candidate.Shift).Take(12)
+        .SelectMany(candidate => new[] { candidate.Shift - 1, candidate.Shift, candidate.Shift + 1 })
+        .Where(shift => shift >= 1 && shift <= shiftLimit).Distinct()
+        .Select(shift => (Shift: shift, Score: CompareRange(previous, current, shift, anchorIgnored, 1, 1,
+          Math.Max(1, start - shift), end - shift)))
+        .Where(candidate => candidate.Score.Features >= 80)
+        .OrderBy(candidate => candidate.Score.Error).ThenBy(candidate => candidate.Shift).ToArray();
+      if (refined.Length == 0 || refined[0].Score.Error > 1.5)
+        continue;
+      var best = refined[0];
+      if (!refined.Any(candidate => Math.Abs(candidate.Shift - best.Shift) > 3 &&
+        candidate.Score.Error <= best.Score.Error + 0.3))
+        return (best.Shift, best.Score, trim);
+    }
+    return null;
+  }
+
+  private static bool HasDistinctiveAnchor(Frame frame, bool[] ignored, int start, int end)
+  {
+    // A line of content has many consecutive feature columns. Scattered like/
+    // reply icons alone must never identify the stitch position.
+    var run = 0;
+    for (var x = 1; x < frame.Width; x++)
+    {
+      var hasFeature = false;
+      if (!ignored[x])
+        for (var y = start; y < end && !hasFeature; y++)
+          hasFeature = frame.Edges[y * frame.Width + x] >= 12;
+      run = hasFeature ? run + 1 : 0;
+      if (run >= 12)
+        return true;
+    }
+    return false;
   }
 
   internal static bool HasScrollableContent(Frame frame, int fixedLeftPx, int fixedRightPx)
@@ -152,11 +224,14 @@ internal static class LongScreenshotFrameMatcher
     previous.PixelWidth == current.PixelWidth && previous.Width == current.Width && previous.Height == current.Height;
 
   private static Score Compare(Frame previous, Frame current, int shift, bool[]? ignored, int rowStep, int columnStep)
+    => CompareRange(previous, current, shift, ignored, rowStep, columnStep, 1);
+
+  private static Score CompareRange(Frame previous, Frame current, int shift, bool[]? ignored, int rowStep, int columnStep, int firstRow, int? lastRow = null)
   {
     long difference = 0;
     long weightSum = 0;
     var features = 0;
-    for (var y = 1; y < current.Height - shift; y += rowStep)
+    for (var y = firstRow; y < (lastRow ?? current.Height - shift); y += rowStep)
     {
       var previousRow = (y + shift) * previous.Width;
       var currentRow = y * current.Width;
@@ -212,16 +287,19 @@ internal static class LongScreenshotFrameMatcher
     for (var offset = 0; offset < frame.Width * 0.4; offset++)
     {
       var x = fromRight ? frame.Width - 1 - offset : offset;
-      if (hasFeatures[x] && !stationary[x])
+      var fixedColumn = stationary[x];
+      if (!fixedColumn && hasFeatures[x] && stationaryColumns >= 3)
+        fixedColumn = HasStationaryFeatures(previous, frame, x) && !ColumnFollowsDocument(previous, frame, x, shift);
+      if (hasFeatures[x] && !fixedColumn)
       {
         // A changing page counter must not split an otherwise fixed sidebar.
         changingColumns++;
-        if (changingColumns * frame.StrideX > 12)
+        if (changingColumns * frame.StrideX > 24)
           break;
         continue;
       }
       changingColumns = 0;
-      if (stationary[x])
+      if (fixedColumn)
       {
         // Repeated text prefixes can match both positions; only viewport-fixed
         // content disagrees with the established document scroll displacement.
@@ -240,6 +318,28 @@ internal static class LongScreenshotFrameMatcher
     return stationaryColumns >= 3 && columns * frame.StrideX >= 24
       ? Math.Min(frame.PixelWidth, (lastStationaryOffset + 3) * frame.StrideX + 4)
       : 0;
+  }
+
+  private static bool HasStationaryFeatures(Frame previous, Frame current, int x)
+  {
+    var matching = 0;
+    for (var y = 1; y < current.Height; y++)
+    {
+      var index = y * current.Width + x;
+      if (Math.Min(previous.Edges[index], current.Edges[index]) >= 12 &&
+        Math.Abs(previous.Gray[index] - current.Gray[index]) <= 6 &&
+        Math.Abs(previous.Edges[index] - current.Edges[index]) <= 12 && ++matching >= 8)
+        return true;
+    }
+    return false;
+  }
+
+  private static bool ColumnFollowsDocument(Frame previous, Frame current, int x, int shift)
+  {
+    for (var candidate = Math.Max(1, shift - 12); candidate <= Math.Min(current.Height - 2, shift + 12); candidate++)
+      if (ColumnShiftError(previous, current, x, candidate) <= 3)
+        return true;
+    return false;
   }
 
   private static bool IsSolidVerticalEdge(Frame frame, int x)

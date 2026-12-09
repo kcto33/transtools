@@ -13,6 +13,72 @@ namespace ScreenTranslator.Tests;
 public sealed class ScreenshotControllerTests
 {
   [Fact]
+  public async Task ScreenshotDuringRecording_CanSelectAndAnnotate_WithoutStoppingGif_AndRestoresEscapeOnClose()
+  {
+    var recording = new FakeRegionSession { IsRecording = true };
+    var overlay = new FakeOverlayWindow();
+    var controller = CreateController(
+      overlayFactory: (_, _, _, _, longRequested, gifRequested) =>
+      {
+        Assert.Null(longRequested);
+        Assert.Null(gifRequested);
+        return overlay;
+      },
+      gifFactory: (_, _, _, _, _) => recording);
+    controller.StartGifRecording(new WinRect(0, 0, 640, 360), 1, 1);
+
+    await controller.StartScreenshotAsync();
+    Assert.True(overlay.ShowCalled);
+    Assert.True(recording.ScreenshotInteractionActive);
+    Assert.False(recording.DisposeCalled);
+    Assert.False(recording.FocusCalled);
+
+    await controller.StartScreenshotAsync();
+    Assert.True(overlay.FocusCalled);
+    overlay.Close();
+    Assert.False(recording.ScreenshotInteractionActive);
+    Assert.False(recording.DisposeCalled);
+  }
+
+  [Fact]
+  public async Task ScreenshotBackgroundCapture_ProtectsEscape_AndRechecksRecordingStateAfterAwait()
+  {
+    var capture = new TaskCompletionSource<BitmapSource?>();
+    var recording = new FakeRegionSession { IsRecording = true };
+    var overlayCreated = false;
+    var controller = CreateController(
+      overlayFactory: (_, _, _, _, _, _) => { overlayCreated = true; return new FakeOverlayWindow(); },
+      gifFactory: (_, _, _, _, _) => recording,
+      overlayBackgroundCaptureAsync: () => capture.Task);
+    controller.StartGifRecording(new WinRect(0, 0, 640, 360), 1, 1);
+    var start = controller.StartScreenshotAsync();
+    Assert.True(recording.ScreenshotInteractionActive);
+    recording.IsRecording = false;
+    capture.SetResult(null);
+    await start;
+    Assert.False(overlayCreated);
+    Assert.False(recording.ScreenshotInteractionActive);
+    Assert.True(recording.FocusCalled);
+  }
+
+  [Fact]
+  public void FreeformScreenshotDuringRecording_DoesNotStopGif_AndRestoresEscapeOnClose()
+  {
+    var recording = new FakeRegionSession { IsRecording = true };
+    var freeform = new FakeFreeformWindow();
+    var controller = CreateController(
+      freeformFactory: (_, _) => freeform,
+      gifFactory: (_, _, _, _, _) => recording);
+    controller.StartGifRecording(new WinRect(0, 0, 640, 360), 1, 1);
+    controller.StartFreeformScreenshot();
+    Assert.True(freeform.ShowCalled);
+    Assert.True(recording.ScreenshotInteractionActive);
+    Assert.False(recording.DisposeCalled);
+    freeform.Close();
+    Assert.False(recording.ScreenshotInteractionActive);
+  }
+
+  [Fact]
   public async Task StartScreenshotAsync_CapturesBackground_BeforeCreatingAndShowingOverlay()
   {
     var sequence = new List<string>();
@@ -198,7 +264,7 @@ public sealed class ScreenshotControllerTests
     }
   }
 
-  private sealed class FakeRegionSession : IScreenshotRegionSession
+  private sealed class FakeRegionSession : IScreenshotRecordingSession
   {
     public event Action? Closed;
 
@@ -207,6 +273,10 @@ public sealed class ScreenshotControllerTests
     public bool StartCalled { get; set; }
     public bool FocusCalled { get; private set; }
     public bool DisposeCalled { get; private set; }
+    public bool IsRecording { get; set; }
+    public bool ScreenshotInteractionActive { get; private set; }
+
+    public void SetScreenshotInteractionActive(bool active) => ScreenshotInteractionActive = active;
 
     public void Start()
     {

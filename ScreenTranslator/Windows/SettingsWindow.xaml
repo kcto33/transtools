@@ -1826,6 +1826,37 @@
 
             <Border Style="{StaticResource CardBorder}">
               <StackPanel>
+                <TextBlock Style="{StaticResource SectionHeader}" Text="{DynamicResource Settings_Section_LocalOcr}" />
+                <TextBlock Style="{StaticResource HintText}"
+                           Text="{DynamicResource Settings_LocalOcr_Desc}"
+                           Margin="0,0,0,10" />
+                <TextBlock x:Name="OcrModelStatusText"
+                           Foreground="{StaticResource InkPrimaryBrush}"
+                           FontSize="12.5"
+                           FontWeight="Medium"
+                           TextWrapping="Wrap"
+                           Margin="0,0,0,8" />
+                <ProgressBar x:Name="OcrModelProgressBar"
+                             Minimum="0"
+                             Maximum="100"
+                             Value="0"
+                             Margin="0,0,0,10"
+                             Visibility="Collapsed" />
+                <StackPanel Orientation="Horizontal">
+                  <Button x:Name="DownloadOcrModelButton"
+                          Content="{DynamicResource Settings_LocalOcr_BtnDownload}"
+                          Style="{StaticResource PrimaryButton}"
+                          Margin="0,0,8,0" />
+                  <Button x:Name="DeleteOcrModelButton"
+                          Content="{DynamicResource Settings_LocalOcr_BtnDelete}"
+                          Style="{StaticResource SecondaryButton}"
+                          Visibility="Collapsed" />
+                </StackPanel>
+              </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardBorder}">
+              <StackPanel>
                 <TextBlock Style="{StaticResource SectionHeader}" Text="{DynamicResource Settings_Section_LongScreenshot}" />
 
                 <Grid Margin="0,0,0,12">
@@ -1985,13 +2016,17 @@
                 <Expander x:Name="UpdateNotesExpander"
                           Header="{DynamicResource Update_ReleaseNotes}"
                           Visibility="Collapsed"
-                          Margin="0,8,0,0">
-                  <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto">
-                    <TextBlock x:Name="UpdateNotesText"
-                               TextWrapping="Wrap"
-                               FontSize="12.5"
-                               LineHeight="19"
-                               Foreground="{StaticResource InkSecondaryBrush}" />
+                          Margin="0,12,0,0">
+                  <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Auto" Padding="2,4,6,4">
+                    <StackPanel>
+                      <TextBlock x:Name="UpdateNotesRichText"
+                                 TextWrapping="Wrap"
+                                 FontSize="12.5"
+                                 LineHeight="21"
+                                 Foreground="{StaticResource InkSecondaryBrush}" />
+                      <TextBlock x:Name="UpdateNotesText"
+                                 Visibility="Collapsed" />
+                    </StackPanel>
                   </ScrollViewer>
                 </Expander>
               </StackPanel>

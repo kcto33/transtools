@@ -13,6 +13,7 @@ using ScreenTranslator.Windows;
 using Xunit;
 using WpfButton = System.Windows.Controls.Button;
 using WpfCheckBox = System.Windows.Controls.CheckBox;
+using WpfExpander = System.Windows.Controls.Expander;
 using WpfTextBlock = System.Windows.Controls.TextBlock;
 using WpfBrushes = System.Windows.Media.Brushes;
 
@@ -40,6 +41,7 @@ public sealed class AppUpdateWindowTests
       window.UpdateLayout();
       Assert.Contains("1.0.12", Control<WpfTextBlock>(window, "UpdateStatusText").Text);
       Assert.Equal("A newer release with fixes.", Control<WpfTextBlock>(window, "UpdateNotesText").Text);
+      Assert.True(Control<WpfExpander>(window, "UpdateNotesExpander").IsExpanded);
       Assert.True(Control<WpfButton>(window, "UpdateActionButton").IsEnabled);
 
       var preview = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, PixelFormats.Pbgra32);
@@ -92,6 +94,46 @@ public sealed class AppUpdateWindowTests
       Assert.False(started);
       Assert.Equal(original, File.ReadAllBytes(settings.SettingsPath));
       Assert.Equal(AppUpdatePhase.Ready, updates.Status.Phase);
+    });
+  }
+
+  [Fact]
+  public async Task UpToDate_ShowsFormattedMarkdownReleaseNotesWithoutRawSyntax()
+  {
+    var root = AppUpdateServiceTests.CreateTestDirectory();
+    const string markdownNotes = "### Highlights\n- **Toolbar**: cleaner icons with `Ctrl+Z` support.";
+    using var http = new HttpClient(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+    {
+      Content = new StringContent(JsonSerializer.Serialize(new
+      {
+        tag_name = "v1.0.14",
+        draft = false,
+        prerelease = false,
+        body = markdownNotes,
+        assets = Array.Empty<object>(),
+      })),
+    }));
+    using var updates = new AppUpdateService(http, new Version(1, 0, 14), root);
+    await updates.CheckAsync();
+
+    WithWindow(root, updates, (window, _) =>
+    {
+      var expander = Control<WpfExpander>(window, "UpdateNotesExpander");
+      var notesBlock = Control<WpfTextBlock>(window, "UpdateNotesText");
+
+      Assert.Equal(Visibility.Visible, expander.Visibility);
+      Assert.True(expander.IsExpanded);
+      Assert.Contains("1.0.14", expander.Header?.ToString());
+      Assert.False(Control<WpfButton>(window, "UpdateActionButton").IsEnabled);
+
+      var renderedText = notesBlock.Text;
+      Assert.Contains("Highlights", renderedText);
+      Assert.Contains("• Toolbar: cleaner icons with", renderedText);
+      Assert.Contains("Ctrl+Z", renderedText);
+      Assert.DoesNotContain("###", renderedText);
+      Assert.DoesNotContain("**", renderedText);
+      Assert.DoesNotContain("`", renderedText);
+      Assert.NotEmpty(Control<WpfTextBlock>(window, "UpdateNotesRichText").Inlines);
     });
   }
 
