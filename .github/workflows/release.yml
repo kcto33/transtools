@@ -103,6 +103,49 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create $env:GITHUB_REF_NAME "${{ steps.installer.outputs.installer_path }}" `
-            --title "transtools $env:GITHUB_REF_NAME" `
-            --generate-notes
+          $tag = $env:GITHUB_REF_NAME
+          $notesPath = Join-Path $env:RUNNER_TEMP "release-notes-$tag.md"
+          $notes = $null
+
+          if (Test-Path -LiteralPath .\CHANGELOG.md)
+          {
+            $lines = Get-Content -LiteralPath .\CHANGELOG.md -Encoding UTF8
+            $capturing = $false
+            $section = [System.Collections.Generic.List[string]]::new()
+            foreach ($line in $lines)
+            {
+              if ($line -match "^##\s+$([regex]::Escape($tag))\b")
+              {
+                $capturing = $true
+                continue
+              }
+              if ($capturing -and $line -match '^##\s+v\d+\.\d+\.\d+\b')
+              {
+                break
+              }
+              if ($capturing)
+              {
+                $section.Add($line)
+              }
+            }
+
+            $trimmed = ($section -join "`n").Trim()
+            if (-not [string]::IsNullOrWhiteSpace($trimmed))
+            {
+              $notes = $trimmed
+            }
+          }
+
+          if ($notes)
+          {
+            [System.IO.File]::WriteAllText($notesPath, $notes, [System.Text.UTF8Encoding]::new($false))
+            gh release create $tag "${{ steps.installer.outputs.installer_path }}" `
+              --title "transtools $tag" `
+              --notes-file $notesPath
+          }
+          else
+          {
+            gh release create $tag "${{ steps.installer.outputs.installer_path }}" `
+              --title "transtools $tag" `
+              --generate-notes
+          }

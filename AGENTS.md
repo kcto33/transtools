@@ -145,6 +145,16 @@ Match existing code conventions before introducing new patterns.
   - Add selection logic in `ScreenTranslator/Services/TranslationService.cs`.
   - Add provider settings fields in `ScreenTranslator/Models/AppSettings.cs` (and keep them backward-compatible).
 
+## Release Checklist
+
+Every version bump / release (`vX.Y.Z`) MUST:
+
+1. Update `<Version>X.Y.Z</Version>` in `ScreenTranslator/ScreenTranslator.csproj`.
+2. Add a `## vX.Y.Z (YYYY-MM-DD)` entry at the top of `CHANGELOG.md` summarizing user-facing changes (`.github/workflows/release.yml` automatically extracts this section for GitHub Release notes and in-app update notes).
+3. Run `dotnet test .\ScreenTranslator.Tests\ScreenTranslator.Tests.csproj -c Release` before committing, tagging `vX.Y.Z`, and pushing `main` + tag.
+
+The version bump and its changelog entry belong in the same release change. Record additions, fixes, and behavior changes in plain language, using the actual release date. A missing or empty entry means the release work is incomplete; finish it before tagging or publishing.
+
 ## Feature Specs
 
 - History paste / clipboard picker: `docs/history-paste.md`

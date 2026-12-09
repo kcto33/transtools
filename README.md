@@ -38,6 +38,8 @@ dotnet test .\ScreenTranslator.Tests\ScreenTranslator.Tests.csproj -c Release
 
 ## Release
 
+Every version update must include a matching entry in [CHANGELOG.md](CHANGELOG.md), alongside the version change in `ScreenTranslator/ScreenTranslator.csproj`. Describe new features, fixes, and behavior changes for users, using the release date. The matching entry supplies the GitHub Release and in-app update notes.
+
 Local single-file self-contained release:
 
 ```powershell
