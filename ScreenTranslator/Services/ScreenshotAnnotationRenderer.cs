@@ -92,12 +92,18 @@ public static class ScreenshotAnnotationRenderer
   private static void DrawStroke(DrawingContext context, Geometry editMask, BrushStrokeAnnotationOperation brush)
   {
     context.PushClip(editMask);
+    var pen = new Pen(new SolidColorBrush(brush.Color), brush.StrokeThickness)
+    {
+      StartLineCap = PenLineCap.Round,
+      EndLineCap = PenLineCap.Round,
+      LineJoin = PenLineJoin.Round,
+    };
 
     foreach (var segment in brush.Segments)
     {
       context.DrawGeometry(
         null,
-        new Pen(new SolidColorBrush(brush.Color), brush.StrokeThickness),
+        pen,
         BuildStrokeGeometry(segment));
     }
 
@@ -110,8 +116,14 @@ public static class ScreenshotAnnotationRenderer
     Geometry rectangleMask,
     BrushStrokeAnnotationOperation brush)
   {
+    var pen = new Pen(Brushes.Black, brush.StrokeThickness)
+    {
+      StartLineCap = PenLineCap.Round,
+      EndLineCap = PenLineCap.Round,
+      LineJoin = PenLineJoin.Round,
+    };
     var strokeGeometry = CombineSegments(brush.Segments)
-      .GetWidenedPathGeometry(new Pen(Brushes.Black, brush.StrokeThickness));
+      .GetWidenedPathGeometry(pen);
     var clip = Geometry.Combine(rectangleMask, strokeGeometry, GeometryCombineMode.Intersect, null);
 
     context.PushClip(clip);

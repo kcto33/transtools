@@ -10,6 +10,8 @@ using LineSegment = System.Windows.Media.LineSegment;
 using PathFigure = System.Windows.Media.PathFigure;
 using PathGeometry = System.Windows.Media.PathGeometry;
 using Pen = System.Windows.Media.Pen;
+using PenLineCap = System.Windows.Media.PenLineCap;
+using PenLineJoin = System.Windows.Media.PenLineJoin;
 using ToleranceType = System.Windows.Media.ToleranceType;
 using Color = System.Windows.Media.Color;
 using Colors = System.Windows.Media.Colors;
@@ -30,9 +32,9 @@ public sealed class ScreenshotAnnotationSession
     EditMask.Freeze();
   }
 
-  public Size CanvasSize { get; }
+  public Size CanvasSize { get; private set; }
 
-  public Geometry EditMask { get; }
+  public Geometry EditMask { get; private set; }
 
   public ScreenshotAnnotationTool ActiveTool { get; private set; }
 
@@ -214,6 +216,63 @@ public sealed class ScreenshotAnnotationSession
     return true;
   }
 
+  internal bool IsMosaicAnnotation(int operationIndex)
+  {
+    return operationIndex >= 0 &&
+           operationIndex < _operations.Count &&
+           _operations[operationIndex] is BrushStrokeAnnotationOperation { IsMosaic: true };
+  }
+
+  internal bool SetTextAnnotationText(int operationIndex, string text)
+  {
+    if (operationIndex < 0 ||
+        operationIndex >= _operations.Count ||
+        _operations[operationIndex] is not TextAnnotationOperation existing)
+    {
+      return false;
+    }
+
+    var trimmed = text.Trim();
+    if (trimmed.Length == 0)
+    {
+      _operations.RemoveAt(operationIndex);
+      return true;
+    }
+
+    _operations[operationIndex] = existing with { Text = trimmed };
+    return true;
+  }
+
+  internal bool RemoveAnnotation(int operationIndex)
+  {
+    if (operationIndex < 0 || operationIndex >= _operations.Count)
+    {
+      return false;
+    }
+
+    _operations.RemoveAt(operationIndex);
+    return true;
+  }
+
+  internal Rect? GetAnnotationBounds(int operationIndex)
+  {
+    if (operationIndex < 0 || operationIndex >= _operations.Count)
+    {
+      return null;
+    }
+
+    return _operations[operationIndex] switch
+    {
+      RectangleAnnotationOperation rectangle => rectangle.Bounds,
+      ArrowAnnotationOperation arrow => ScreenshotAnnotationRenderer
+        .BuildFilledArrowGeometry(arrow.StartPoint, arrow.EndPoint, arrow.StrokeThickness)
+        .Bounds,
+      BrushStrokeAnnotationOperation brush => GetBrushBounds(brush),
+      TextAnnotationOperation text => GetTextBounds(text),
+      _ => null,
+    };
+  }
+
   public bool Undo()
   {
     if (_operations.Count == 0)
@@ -228,6 +287,34 @@ public sealed class ScreenshotAnnotationSession
   public void ClearAnnotations()
   {
     _operations.Clear();
+  }
+
+  internal void ResizeCanvas(Size canvasSize, Vector annotationOffset)
+  {
+    if (CanvasSize == canvasSize && annotationOffset == new Vector())
+    {
+      return;
+    }
+
+    var editMask = new System.Windows.Media.RectangleGeometry(new Rect(canvasSize));
+    editMask.Freeze();
+    CanvasSize = canvasSize;
+    EditMask = editMask;
+
+    // Keep complete operations so shrinking and expanding the crop is reversible.
+    for (var index = 0; index < _operations.Count; index++)
+    {
+      var operation = annotationOffset == new Vector()
+        ? _operations[index]
+        : MoveOperation(_operations[index], annotationOffset);
+      _operations[index] = operation switch
+      {
+        RectangleAnnotationOperation rectangle => rectangle with { ClipMask = editMask },
+        ArrowAnnotationOperation arrow => arrow with { ClipMask = editMask },
+        TextAnnotationOperation text => text with { ClipMask = editMask },
+        _ => operation,
+      };
+    }
   }
 
   private bool ContainsPoint(ScreenshotAnnotationOperation operation, Point point, double hitTolerance)
@@ -248,7 +335,12 @@ public sealed class ScreenshotAnnotationSession
 
   private static bool BrushContainsPoint(BrushStrokeAnnotationOperation brush, Point point, double hitTolerance)
   {
-    var pen = new Pen(Brushes.Black, Math.Max(brush.StrokeThickness, hitTolerance * 2));
+    var pen = new Pen(Brushes.Black, Math.Max(brush.StrokeThickness, hitTolerance * 2))
+    {
+      StartLineCap = PenLineCap.Round,
+      EndLineCap = PenLineCap.Round,
+      LineJoin = PenLineJoin.Round,
+    };
     foreach (var segment in brush.Segments)
     {
       if (segment.Count >= 2 &&
@@ -263,9 +355,61 @@ public sealed class ScreenshotAnnotationSession
 
   private static bool RectangleContainsPoint(RectangleAnnotationOperation rectangle, Point point, double hitTolerance)
   {
-    var bounds = rectangle.Bounds;
-    bounds.Inflate(hitTolerance, hitTolerance);
-    return bounds.Contains(point);
+    // Hollow rectangle: only hit-test the 4 stroke edges so users can click inside freely.
+    var geometry = new System.Windows.Media.RectangleGeometry(rectangle.Bounds);
+    var pen = new Pen(Brushes.Black, Math.Max(rectangle.StrokeThickness, hitTolerance * 2));
+    return geometry.StrokeContains(pen, point, 0.5, ToleranceType.Absolute);
+  }
+
+  private static Rect? GetBrushBounds(BrushStrokeAnnotationOperation brush)
+  {
+    var minX = double.PositiveInfinity;
+    var minY = double.PositiveInfinity;
+    var maxX = double.NegativeInfinity;
+    var maxY = double.NegativeInfinity;
+    var hasPoints = false;
+
+    foreach (var segment in brush.Segments)
+    {
+      foreach (var point in segment)
+      {
+        hasPoints = true;
+        if (point.X < minX) minX = point.X;
+        if (point.Y < minY) minY = point.Y;
+        if (point.X > maxX) maxX = point.X;
+        if (point.Y > maxY) maxY = point.Y;
+      }
+    }
+
+    if (!hasPoints)
+    {
+      return null;
+    }
+
+    var halfStroke = brush.StrokeThickness / 2.0;
+    return new Rect(
+      minX - halfStroke,
+      minY - halfStroke,
+      Math.Max(1, maxX - minX + brush.StrokeThickness),
+      Math.Max(1, maxY - minY + brush.StrokeThickness));
+  }
+
+  private static Rect GetTextBounds(TextAnnotationOperation text)
+  {
+    var formattedText = new FormattedText(
+      text.Text,
+      CultureInfo.CurrentUICulture,
+      WpfFlowDirection.LeftToRight,
+      new Typeface("Segoe UI"),
+      text.FontSize,
+      Brushes.Black,
+      pixelsPerDip: 1.0);
+
+    return new Rect(
+      text.Location,
+      new Size(
+        Math.Max(1, formattedText.WidthIncludingTrailingWhitespace),
+        Math.Max(1, formattedText.Height)));
   }
 
   private static bool ArrowContainsPoint(ArrowAnnotationOperation arrow, Point point, double hitTolerance)
@@ -279,20 +423,7 @@ public sealed class ScreenshotAnnotationSession
 
   private static bool TextContainsPoint(TextAnnotationOperation text, Point point, double hitTolerance)
   {
-    var formattedText = new FormattedText(
-      text.Text,
-      CultureInfo.CurrentUICulture,
-      WpfFlowDirection.LeftToRight,
-      new Typeface("Segoe UI"),
-      text.FontSize,
-      Brushes.Black,
-      pixelsPerDip: 1.0);
-
-    var bounds = new Rect(
-      text.Location,
-      new Size(
-        Math.Max(1, formattedText.WidthIncludingTrailingWhitespace),
-        Math.Max(1, formattedText.Height)));
+    var bounds = GetTextBounds(text);
     bounds.Inflate(hitTolerance, hitTolerance);
     return bounds.Contains(point);
   }

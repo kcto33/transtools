@@ -139,7 +139,7 @@ public sealed class ScreenshotOverlayWindowTests
   }
 
   [Fact]
-  public void CreateEditModeState_Initializes_EditMode_With_Brush_Tool_And_Empty_Session()
+  public void CreateEditModeState_Initializes_EditMode_With_SelectMove_Tool_And_Empty_Session()
   {
     var selectedRegion = new System.Drawing.Rectangle(100, 120, 80, 60);
     var selectionBounds = new Rect(10, 20, 40, 30);
@@ -151,7 +151,7 @@ public sealed class ScreenshotOverlayWindowTests
     Assert.Equal(selectedRegion, state.SelectedRegion);
     Assert.Equal(selectionBounds, state.SelectionBounds);
     Assert.NotNull(state.AnnotationSession);
-    Assert.Equal(ScreenshotAnnotationTool.Brush, state.AnnotationSession!.ActiveTool);
+    Assert.Equal(ScreenshotAnnotationTool.None, state.AnnotationSession!.ActiveTool);
     Assert.Empty(state.AnnotationSession.Operations);
     Assert.Equal(80, state.AnnotationSession.CanvasSize.Width);
     Assert.Equal(60, state.AnnotationSession.CanvasSize.Height);
@@ -507,6 +507,41 @@ public sealed class ScreenshotOverlayWindowTests
     Assert.Equal(new Rect(200, 160, 200, 80), adjusted);
   }
 
+  [Theory]
+  [InlineData(180, 160, true, nameof(ScreenshotOverlayWindow.SelectionAdjustmentKind.Move))]
+  [InlineData(180, 160, false, nameof(ScreenshotOverlayWindow.SelectionAdjustmentKind.None))]
+  [InlineData(100, 120, true, nameof(ScreenshotOverlayWindow.SelectionAdjustmentKind.ResizeTopLeft))]
+  [InlineData(300, 160, true, nameof(ScreenshotOverlayWindow.SelectionAdjustmentKind.ResizeRight))]
+  [InlineData(50, 160, true, nameof(ScreenshotOverlayWindow.SelectionAdjustmentKind.None))]
+  public void HitTestSelectionAdjustment_Allows_Moving_Inside_Selection_And_Keeps_Resize_Handles(
+    double x,
+    double y,
+    bool moveSelection,
+    string expectedName)
+  {
+    var kind = ScreenshotOverlayWindow.HitTestSelectionAdjustment(
+      new Rect(100, 120, 200, 80), new Point(x, y), 12, 6, moveSelection);
+
+    Assert.Equal(Enum.Parse<ScreenshotOverlayWindow.SelectionAdjustmentKind>(expectedName), kind);
+  }
+
+  [Fact]
+  public void CreateMovedPixelSelectionRegion_Preserves_Pixel_Size_At_Fractional_Dpi_And_Screen_Edges()
+  {
+    var original = new System.Drawing.Rectangle(-100, 20, 125, 100);
+    var virtualScreen = new System.Drawing.Rectangle(-1920, -200, 3840, 1280);
+    var roundedCandidate = ScreenshotOverlayWindow.CreatePixelSelectionRegionFromSelectionBounds(
+      new Rect(3000.5, 900.5, 100, 80), virtualScreen, 1.25, 1.25);
+
+    var region = ScreenshotOverlayWindow.CreateMovedPixelSelectionRegion(original, roundedCandidate, virtualScreen);
+
+    Assert.Equal(new System.Drawing.Rectangle(1795, 925, 125, 100), region);
+    Assert.Equal(original.Size, region.Size);
+    var clamped = ScreenshotOverlayWindow.CreateMovedPixelSelectionRegion(
+      original, new System.Drawing.Rectangle(-2000, 1100, 126, 101), virtualScreen);
+    Assert.Equal(new System.Drawing.Rectangle(-1920, 980, 125, 100), clamped);
+  }
+
   [Fact]
   public void ApplySelectionAdjustment_Resizes_From_Left_And_Preserves_Minimum_Size()
   {
@@ -540,21 +575,52 @@ public sealed class ScreenshotOverlayWindowTests
 
     Assert.Equal(
       [
-        "Save",
-        "Copy",
-        "Ocr",
+        "Move",
+        "Rectangle",
+        "Arrow",
+        "Brush",
+        "Mosaic",
+        "Text",
+        "Undo",
+        "Clear",
         "LongScreenshot",
         "Gif",
         "Redraw",
         "Pin",
-        "Brush",
-        "Text",
-        "Rectangle",
-        "Mosaic",
-        "Undo",
+        "Ocr",
+        "Save",
         "Cancel",
+        "Copy",
       ],
       order);
+  }
+
+  [Fact]
+  public void CalculateToolbarPosition_RightAlignsBelow_FlipsAbove_AndTucksInsideWhenFullscreen()
+  {
+    var toolbarSize = new Size(420, 42);
+    var overlaySize = new Size(1000, 600);
+
+    // 1. Standard selection: right-aligned below selection
+    var (belowPos, belowPlaceAbove) = ScreenshotOverlayWindow.CalculateToolbarPosition(
+      new Rect(200, 100, 500, 250), toolbarSize, overlaySize);
+    Assert.False(belowPlaceAbove);
+    Assert.Equal(280, belowPos.X);
+    Assert.Equal(360, belowPos.Y);
+
+    // 2. Near bottom edge: flips above selection
+    var (abovePos, abovePlaceAbove) = ScreenshotOverlayWindow.CalculateToolbarPosition(
+      new Rect(200, 420, 500, 160), toolbarSize, overlaySize);
+    Assert.True(abovePlaceAbove);
+    Assert.Equal(280, abovePos.X);
+    Assert.Equal(368, abovePos.Y);
+
+    // 3. Fullscreen selection: tucks cleanly inside bottom-right
+    var (innerPos, innerPlaceAbove) = ScreenshotOverlayWindow.CalculateToolbarPosition(
+      new Rect(10, 10, 980, 580), toolbarSize, overlaySize);
+    Assert.False(innerPlaceAbove);
+    Assert.Equal(558, innerPos.X);
+    Assert.Equal(536, innerPos.Y);
   }
 
   [Fact]

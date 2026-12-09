@@ -207,7 +207,9 @@ public sealed partial class LongScreenshotControlWindow : Window
       }
       else if (state == LongScreenshotRunState.Running)
       {
-        HintText.Text = progress.IsAutoScrolling
+        HintText.Text = progress.StatusKey == "LongScreenshot_Status_WaitingForScroll"
+          ? LocalizationService.GetString("LongScreenshot_Status_WaitingForScroll", "No new content; keep scrolling or click Stop")
+          : progress.IsAutoScrolling
           ? LocalizationService.GetString(
               "LongScreenshot_Hint_AutoScroll",
               "Auto scrolling... Click Manual or Pause to stop.")

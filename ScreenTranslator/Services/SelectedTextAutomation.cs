@@ -59,11 +59,12 @@ internal static class SelectedTextAutomation
         ct.ThrowIfCancellationRequested();
         if (element.CurrentIsPassword != 0)
           return null;
-        if (ReadSelection(element, ct) is { } text)
+        var text = ReadSelection(element, ct);
+        if (!string.IsNullOrEmpty(text))
           return text;
         // Do not substitute an old page selection for a focused address bar or text input.
         if (depth == 0 && element.CurrentControlType == Uia.UIA_ControlTypeIds.UIA_EditControlTypeId)
-          return null;
+          return text;
         if (element.CurrentNativeWindowHandle == window)
           break;
         element = scope.Track(walker.GetParentElement(element));
@@ -95,6 +96,7 @@ internal static class SelectedTextAutomation
     return false;
   }
 
+  // Return empty for a confirmed empty range, and null when selection reading is unavailable.
   internal static string? ReadSelection(Uia.IUIAutomationElement element, CancellationToken ct)
   {
     ct.ThrowIfCancellationRequested();
@@ -132,7 +134,6 @@ internal static class SelectedTextAutomation
         selected.Append(text);
       }
     }
-    var result = selected.ToString().Trim();
-    return result.Length == 0 ? null : result;
+    return selected.ToString().Trim();
   }
 }

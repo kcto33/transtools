@@ -6,6 +6,26 @@ namespace ScreenTranslator.Tests;
 
 public sealed class SelectedTextCaptureServiceTests
 {
+  [Theory]
+  [InlineData("")]
+  [InlineData("   \r\n")]
+  public async Task TryCaptureAsync_SkipsCopyAndAllWaiting_WhenAccessibilityConfirmsAnEmptySelection(string selection)
+  {
+    var platform = new FakePlatform
+    {
+      SelectedText = selection,
+      CaptureClipboardException = new COMException("The clipboard must not be read."),
+    };
+    var service = new SelectedTextCaptureService(
+      platform,
+      () => throw new InvalidOperationException("Clipboard capture must not start."),
+      (delay, ct) => throw new InvalidOperationException("An empty selection must not wait."));
+
+    Assert.Null(await service.TryCaptureAsync(CancellationToken.None));
+    Assert.Equal(0, platform.SendCopyCount);
+    Assert.Null(platform.RestoredSnapshot);
+  }
+
   [Fact]
   public async Task TryCaptureAsync_UsesAccessibleSelectionWithoutCopyingOrReadingTheClipboard()
   {
@@ -21,6 +41,53 @@ public sealed class SelectedTextCaptureServiceTests
     Assert.Equal(0, platform.SendCopyCount);
     Assert.False(suppressed);
     Assert.Null(platform.RestoredSnapshot);
+  }
+
+  [Theory]
+  [InlineData("")]
+  [InlineData("selected text")]
+  public async Task TryCaptureAsync_DoesNotQueueAccessibleResultsBehindAnotherClipboardProbe(string text)
+  {
+    var pendingSnapshot = new TaskCompletionSource<SelectedTextCaptureService.ClipboardSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var slowService = new SelectedTextCaptureService(new FakePlatform { PendingSnapshot = pendingSnapshot.Task }, () => null, timeoutMs: 1, pollIntervalMs: 1);
+    var slowCapture = slowService.TryCaptureAsync(CancellationToken.None);
+    try
+    {
+      Assert.False(slowCapture.IsCompleted);
+      var fastService = new SelectedTextCaptureService(new FakePlatform { SelectedText = text }, () => null);
+
+      var result = fastService.TryCaptureAsync(CancellationToken.None);
+
+      Assert.True(result.IsCompletedSuccessfully);
+      Assert.Equal(string.IsNullOrEmpty(text) ? null : text, await result);
+    }
+    finally
+    {
+      pendingSnapshot.TrySetResult(new SelectedTextCaptureService.ClipboardSnapshot("original", true));
+      await slowCapture;
+    }
+  }
+
+  [Fact]
+  public async Task TryCaptureAsync_ReadsImmediateCopyWithoutAFixedDelay_AndRestoresClipboard()
+  {
+    var platform = new FakePlatform
+    {
+      Snapshot = new SelectedTextCaptureService.ClipboardSnapshot("original", true),
+      ClipboardSequenceNumbers = [10, 11],
+      ClipboardTexts = [" selected "],
+    };
+    var delays = new List<TimeSpan>();
+    var service = new SelectedTextCaptureService(platform, () => null, (delay, ct) =>
+    {
+      delays.Add(delay);
+      return Task.CompletedTask;
+    });
+
+    Assert.Equal("selected", await service.TryCaptureAsync(CancellationToken.None));
+    Assert.Empty(delays);
+    Assert.Equal(1, platform.SendCopyCount);
+    Assert.Equal("original", platform.RestoredSnapshot?.Text);
   }
 
   [Fact]
@@ -74,6 +141,17 @@ public sealed class SelectedTextCaptureServiceTests
       Assert.Equal(0, platform.SendCopyCount);
     }
     finally { pending.TrySetResult(null); }
+  }
+
+  [Fact]
+  public async Task TryCaptureAsync_KeepsTextPriority_WhenPrefetchCompletesDuringAnEmptyCopyFallback()
+  {
+    var platform = new FakePlatform();
+    platform.SendCopyAction = () => platform.PrefetchedSelection = " late selected text ";
+    var service = new SelectedTextCaptureService(platform, () => null, timeoutMs: 1, pollIntervalMs: 1);
+
+    Assert.Equal("late selected text", await service.TryCaptureAsync(CancellationToken.None));
+    Assert.Equal(1, platform.SendCopyCount);
   }
 
   [Fact]
@@ -253,20 +331,26 @@ public sealed class SelectedTextCaptureServiceTests
   [Fact]
   public async Task TryCaptureAsync_DefaultBudget_AllowsModeratelyDelayedClipboardText()
   {
+    var elapsedMs = 0.0;
     var platform = new FakePlatform
     {
       Snapshot = new SelectedTextCaptureService.ClipboardSnapshot("original", hasData: true),
-      ClipboardSequenceNumbers = [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 11],
+      ClipboardSequenceProvider = () => elapsedMs >= 300 ? 11u : 10u,
       ClipboardTexts = [" slower text "],
     };
     var service = new SelectedTextCaptureService(
       platform,
       () => null,
-      (delay, ct) => Task.CompletedTask);
+      (delay, ct) =>
+      {
+        elapsedMs += delay.TotalMilliseconds;
+        return Task.CompletedTask;
+      });
 
     var result = await service.TryCaptureAsync(CancellationToken.None);
 
     Assert.Equal("slower text", result);
+    Assert.Equal(300, elapsedMs);
     Assert.Equal("original", platform.RestoredSnapshot?.Text);
   }
 
@@ -329,7 +413,10 @@ public sealed class SelectedTextCaptureServiceTests
     public string? SelectedText { get; set; }
     public Task<string?>? PendingSelection { get; set; }
     public Exception? SelectionException { get; set; }
+    public string? PrefetchedSelection { get; set; }
+    public Action? SendCopyAction { get; set; }
     public List<uint> ClipboardSequenceNumbers { get; set; } = [];
+    public Func<uint>? ClipboardSequenceProvider { get; set; }
     public List<string?> ClipboardTexts { get; set; } = [];
     public bool Cleared { get; private set; }
     public int SendCopyCount { get; private set; }
@@ -341,6 +428,12 @@ public sealed class SelectedTextCaptureServiceTests
     public Task<string?> ReadSelectedTextAsync(CancellationToken ct) => SelectionException is null
       ? PendingSelection ?? Task.FromResult(SelectedText)
       : Task.FromException<string?>(SelectionException);
+
+    public bool TryGetPrefetchedSelection(out string? text)
+    {
+      text = PrefetchedSelection;
+      return text is not null;
+    }
 
     public Task<SelectedTextCaptureService.ClipboardSnapshot> CaptureClipboardAsync(CancellationToken ct)
     {
@@ -358,6 +451,9 @@ public sealed class SelectedTextCaptureServiceTests
 
     public uint GetClipboardSequenceNumber()
     {
+      if (ClipboardSequenceProvider is not null)
+        return ClipboardSequenceProvider();
+
       if (ClipboardSequenceNumbers.Count == 0)
         return 0;
 
@@ -389,6 +485,7 @@ public sealed class SelectedTextCaptureServiceTests
     public Task SendCopyAsync(CancellationToken ct)
     {
       SendCopyCount++;
+      SendCopyAction?.Invoke();
       return Task.CompletedTask;
     }
   }

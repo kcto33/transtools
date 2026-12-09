@@ -61,10 +61,17 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
   private const double BrushPreviewThickness = 3;
   private const double RectanglePreviewThickness = 3;
-  private const double MosaicPreviewThickness = 12;
+  private const double MosaicSizeMultiplier = 4.0;
   private const double MinimumSelectionSizeDip = 10;
   private const double SelectionResizeHandleSizeDip = 12;
   private const double SelectionMoveBorderToleranceDip = 6;
+
+  private static readonly SolidColorBrush ActiveToolBackground = CreateFrozenBrush(WpfColor.FromArgb(62, 14, 165, 233));
+  private static readonly SolidColorBrush ActiveToolBorder = CreateFrozenBrush(WpfColor.FromArgb(165, 56, 189, 248));
+  private static readonly SolidColorBrush ActiveToolForeground = CreateFrozenBrush(WpfColor.FromRgb(56, 189, 248));
+  private static readonly SolidColorBrush DefaultToolForeground = CreateFrozenBrush(WpfColor.FromRgb(229, 231, 235));
+  private static readonly SolidColorBrush ColorUnselectedBorder = CreateFrozenBrush(WpfColor.FromArgb(85, 255, 255, 255));
+  private static readonly SolidColorBrush MosaicPreviewBrush = CreateFrozenBrush(WpfColor.FromRgb(245, 158, 11));
 
   private readonly AppSettings _settings;
   private readonly Action<BitmapSource, WinRect, double, double> _onPinRequested;
@@ -81,9 +88,15 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   private bool _isDraggingAnnotation;
   private int _draggedAnnotationIndex = -1;
   private int _selectedAnnotationIndex = -1;
+  private int _editingTextAnnotationIndex = -1;
   private WpfPoint _lastAnnotationDragImagePoint;
   private bool _isSyncingAnnotationToolbar;
   private bool _isAdjustingSelection;
+  private bool _isDraggingToolbar;
+  private bool _isClosingAction;
+  private WpfPoint _toolbarDragStartPoint;
+  private WpfPoint _toolbarDragStartPosition;
+  private WpfPoint? _manualToolbarPosition;
   private SelectionAdjustmentKind _selectionAdjustmentKind = SelectionAdjustmentKind.None;
   private WpfPoint _selectionAdjustmentStartPoint;
   private Rect _selectionAdjustmentStartBounds = Rect.Empty;
@@ -123,6 +136,8 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     MouseLeftButtonUp += OnMouseLeftButtonUp;
     MouseDown += OnMouseDown;
     KeyDown += OnKeyDown;
+    PreviewKeyDown += OnSelectionMoveKeyChanged;
+    PreviewKeyUp += OnSelectionMoveKeyChanged;
   }
 
   private void OnLoaded(object sender, RoutedEventArgs e)
@@ -246,23 +261,33 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     return initialCapturedScreen is null;
   }
 
+  private static SolidColorBrush CreateFrozenBrush(WpfColor color)
+  {
+    var brush = new SolidColorBrush(color);
+    brush.Freeze();
+    return brush;
+  }
+
   internal static string[] GetToolbarButtonOrder()
   {
     return
     [
-      "Save",
-      "Copy",
-      "Ocr",
+      "Move",
+      "Rectangle",
+      "Arrow",
+      "Brush",
+      "Mosaic",
+      "Text",
+      "Undo",
+      "Clear",
       "LongScreenshot",
       "Gif",
       "Redraw",
       "Pin",
-      "Brush",
-      "Text",
-      "Rectangle",
-      "Mosaic",
-      "Undo",
+      "Ocr",
+      "Save",
       "Cancel",
+      "Copy",
     ];
   }
 
@@ -293,7 +318,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     var annotationSession = new ScreenshotAnnotationSession(
       new WpfSize(selectedRegion.Width, selectedRegion.Height),
       new RectangleGeometry(new Rect(0, 0, selectedRegion.Width, selectedRegion.Height)));
-    annotationSession.SetActiveTool(ScreenshotAnnotationTool.Brush);
+    annotationSession.SetActiveTool(ScreenshotAnnotationTool.None);
 
     return new EditModeState(
       IsEditMode: true,
@@ -311,6 +336,25 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
       SelectedRegion: WinRect.Empty,
       SelectionBounds: Rect.Empty,
       AnnotationSession: null);
+  }
+
+  internal static EditModeState AdjustEditModeSelection(
+    EditModeState state,
+    WinRect selectedRegion,
+    Rect selectionBounds,
+    SelectionAdjustmentKind kind)
+  {
+    var annotationOffset = kind == SelectionAdjustmentKind.Move
+      ? new Vector()
+      : new Vector(state.SelectedRegion.Left - selectedRegion.Left, state.SelectedRegion.Top - selectedRegion.Top);
+    state.AnnotationSession?.ResizeCanvas(new WpfSize(selectedRegion.Width, selectedRegion.Height), annotationOffset);
+
+    return state with
+    {
+      SelectedRegion = selectedRegion,
+      SelectionBounds = selectionBounds,
+      IsAnnotating = false
+    };
   }
 
   internal static EditModeState DiscardAnnotationsForLongScreenshot(EditModeState state)
@@ -375,7 +419,8 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   private void OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
   {
     // Don't start a new selection if the user clicked on the toolbar.
-    if (Toolbar.Visibility == Visibility.Visible && IsDescendant(Toolbar, e.OriginalSource as DependencyObject))
+    if (ToolbarContainer.Visibility == Visibility.Visible &&
+        IsDescendant(ToolbarContainer, e.OriginalSource as DependencyObject))
     {
       return;
     }
@@ -392,37 +437,71 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
         return;
       }
 
-      var canBeginEditAnnotation = CanBeginEditAnnotation(_isEditMode, _annotationSession, isWithinEditSurface);
-      if (canBeginEditAnnotation)
+      if (isTextBoxVisible)
       {
-        if (ShouldCommitTextDraftBeforeStartingNewTextAnnotation(
-              isTextBoxVisible,
-              _annotationSession?.ActiveTool ?? ScreenshotAnnotationTool.None,
-              isTextBoxClick))
-        {
-          CommitTextAnnotation();
-        }
-
-        if (TryBeginAnnotationDrag(e.GetPosition(EditSurface)))
-        {
-          return;
-        }
+        CommitTextAnnotation();
       }
 
-      ClearSelectedAnnotation();
-
-      var selectionAdjustment = HitTestSelectionAdjustment(
+      // 1. Selection edge/corner resize always takes priority.
+      var resizeAdjustment = HitTestSelectionAdjustment(
         _selectionBounds,
         e.GetPosition(SelectionCanvas),
         SelectionResizeHandleSizeDip,
-        SelectionMoveBorderToleranceDip);
-      if (selectionAdjustment != SelectionAdjustmentKind.None)
+        SelectionMoveBorderToleranceDip,
+        moveSelection: false);
+      if (resizeAdjustment != SelectionAdjustmentKind.None)
       {
-        BeginSelectionAdjustment(selectionAdjustment, e.GetPosition(SelectionCanvas));
+        ClearSelectedAnnotation();
+        BeginSelectionAdjustment(resizeAdjustment, e.GetPosition(SelectionCanvas));
         return;
       }
 
-      if (!canBeginEditAnnotation)
+      // 2. Spacebar + drag inside selection moves the selection even while a drawing tool is active.
+      if (Keyboard.IsKeyDown(Key.Space) && _selectionBounds.Contains(e.GetPosition(SelectionCanvas)))
+      {
+        ClearSelectedAnnotation();
+        BeginSelectionAdjustment(SelectionAdjustmentKind.Move, e.GetPosition(SelectionCanvas));
+        return;
+      }
+
+      // 3. Select / Move mode (ActiveTool == None):
+      //    Hit existing annotation -> select/drag (or double-click text to edit wording);
+      //    Hit blank interior -> double-click copies, single-click drags selection region.
+      if (_annotationSession?.ActiveTool == ScreenshotAnnotationTool.None)
+      {
+        if (isWithinEditSurface)
+        {
+          var editPoint = e.GetPosition(EditSurface);
+          if (e.ClickCount == 2)
+          {
+            if (TryBeginTextAnnotationReEdit(editPoint))
+            {
+              return;
+            }
+
+            TriggerQuickCopyAndClose();
+            return;
+          }
+
+          if (TryBeginAnnotationDrag(editPoint))
+          {
+            return;
+          }
+        }
+
+        ClearSelectedAnnotation();
+        if (_selectionBounds.Contains(e.GetPosition(SelectionCanvas)))
+        {
+          BeginSelectionAdjustment(SelectionAdjustmentKind.Move, e.GetPosition(SelectionCanvas));
+        }
+
+        return;
+      }
+
+      // 4. Drawing mode (Rectangle / Arrow / Brush / Mosaic / Text):
+      //    Never hijacked by existing annotations so overlapping strokes and text inside rectangles work smoothly.
+      ClearSelectedAnnotation();
+      if (!CanBeginEditAnnotation(_isEditMode, _annotationSession, isWithinEditSurface))
       {
         return;
       }
@@ -443,7 +522,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
     OverlayHint.Visibility = Visibility.Collapsed;
     SelectionRect.Visibility = Visibility.Visible;
-    Toolbar.Visibility = Visibility.Collapsed;
+    ToolbarContainer.Visibility = Visibility.Collapsed;
 
     Canvas.SetLeft(SelectionRect, _startPoint.X);
     Canvas.SetTop(SelectionRect, _startPoint.Y);
@@ -453,8 +532,40 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     CaptureMouse();
   }
 
+  private void ToolbarGrip_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+  {
+    if (!_isEditMode || ToolbarContainer.Visibility != Visibility.Visible)
+    {
+      return;
+    }
+
+    _isDraggingToolbar = true;
+    _toolbarDragStartPoint = e.GetPosition(SelectionCanvas);
+    var currentLeft = Canvas.GetLeft(ToolbarContainer);
+    var currentTop = Canvas.GetTop(ToolbarContainer);
+    _toolbarDragStartPosition = new WpfPoint(
+      double.IsNaN(currentLeft) ? 0 : currentLeft,
+      double.IsNaN(currentTop) ? 0 : currentTop);
+    CaptureMouse();
+    e.Handled = true;
+  }
+
   private void OnMouseMove(object sender, WpfMouseEventArgs e)
   {
+    if (_isDraggingToolbar)
+    {
+      var current = e.GetPosition(SelectionCanvas);
+      var delta = current - _toolbarDragStartPoint;
+      ToolbarContainer.Measure(new WpfSize(double.PositiveInfinity, double.PositiveInfinity));
+      var size = ToolbarContainer.DesiredSize;
+      var clampedX = Math.Clamp(_toolbarDragStartPosition.X + delta.X, 8, Math.Max(8, Width - size.Width - 8));
+      var clampedY = Math.Clamp(_toolbarDragStartPosition.Y + delta.Y, 8, Math.Max(8, Height - size.Height - 8));
+      _manualToolbarPosition = new WpfPoint(clampedX, clampedY);
+      Canvas.SetLeft(ToolbarContainer, clampedX);
+      Canvas.SetTop(ToolbarContainer, clampedY);
+      return;
+    }
+
     if (_isAdjustingSelection)
     {
       UpdateSelectionAdjustment(e.GetPosition(SelectionCanvas));
@@ -498,11 +609,18 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     SizeIndicator.Visibility = Visibility.Visible;
 
     Canvas.SetLeft(SizeIndicator, x);
-    Canvas.SetTop(SizeIndicator, y - 28);
+    Canvas.SetTop(SizeIndicator, y > 30 ? y - 28 : y + 8);
   }
 
   private void OnMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
   {
+    if (_isDraggingToolbar)
+    {
+      _isDraggingToolbar = false;
+      ReleaseMouseCapture();
+      return;
+    }
+
     if (_isAdjustingSelection)
     {
       EndSelectionAdjustment(e.GetPosition(SelectionCanvas));
@@ -777,7 +895,8 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     Rect selectionBoundsDip,
     WpfPoint pointDip,
     double handleSizeDip,
-    double borderToleranceDip)
+    double borderToleranceDip,
+    bool moveSelection = false)
   {
     if (selectionBoundsDip.IsEmpty || selectionBoundsDip.Width <= 0 || selectionBoundsDip.Height <= 0)
     {
@@ -848,6 +967,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
       (_, true, _, _) => SelectionAdjustmentKind.ResizeTop,
       (_, _, true, _) => SelectionAdjustmentKind.ResizeRight,
       (_, _, _, true) => SelectionAdjustmentKind.ResizeBottom,
+      _ when moveSelection && selectionBoundsDip.Contains(pointDip) => SelectionAdjustmentKind.Move,
       _ => SelectionAdjustmentKind.None,
     };
   }
@@ -913,6 +1033,15 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   internal static bool ShouldRefreshSelectionPreviewAfterBoundsChange(Rect previousBoundsDip, Rect currentBoundsDip)
   {
     return previousBoundsDip != currentBoundsDip;
+  }
+
+  internal static WinRect CreateMovedPixelSelectionRegion(WinRect originalRegion, WinRect candidateRegion, WinRect virtualScreenPx)
+  {
+    return new WinRect(
+      Math.Clamp(candidateRegion.Left, virtualScreenPx.Left, virtualScreenPx.Right - originalRegion.Width),
+      Math.Clamp(candidateRegion.Top, virtualScreenPx.Top, virtualScreenPx.Bottom - originalRegion.Height),
+      originalRegion.Width,
+      originalRegion.Height);
   }
 
   internal static DpiScale ResolveOverlayDpiScale(
@@ -1036,15 +1165,11 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
   private DrawingPoint GetCursorPositionPx(WpfMouseEventArgs e)
   {
-    if (NativeMethods.GetCursorPos(out var point))
-    {
-      return new DrawingPoint(point.X, point.Y);
-    }
-
+    // Use the position attached to the input event: a fast drag may already have
+    // moved the system cursor by the time WPF handles its button-down event.
     var overlayPoint = e.GetPosition(this);
-    return new DrawingPoint(
-      _metrics.VirtualScreenPx.Left + (int)Math.Round(overlayPoint.X * _metrics.DpiScaleX),
-      _metrics.VirtualScreenPx.Top + (int)Math.Round(overlayPoint.Y * _metrics.DpiScaleY));
+    var pixelPoint = CreatePixelSelectionRegion(new Rect(overlayPoint, new WpfSize(0, 0)));
+    return new DrawingPoint(pixelPoint.Left, pixelPoint.Top);
   }
 
   private WpfPoint CreateOverlayPointFromScreenPixel(DrawingPoint pointPx)
@@ -1076,6 +1201,37 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     if (e.ChangedButton == MouseButton.Middle && _selectedRegion.Width > 0)
     {
       PinSelection();
+      return;
+    }
+
+    if (e.ChangedButton == MouseButton.Right)
+    {
+      if (AnnotationTextBox.Visibility == Visibility.Visible)
+      {
+        CancelTextAnnotation();
+        Focus();
+        return;
+      }
+
+      if (HasSelectedAnnotation())
+      {
+        ClearSelectedAnnotation();
+        return;
+      }
+
+      if (_isEditMode && _annotationSession?.ActiveTool != ScreenshotAnnotationTool.None)
+      {
+        SetActiveAnnotationTool(ScreenshotAnnotationTool.None);
+        return;
+      }
+
+      if (_isEditMode)
+      {
+        ResetSelection();
+        return;
+      }
+
+      Close();
     }
   }
 
@@ -1087,15 +1243,69 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
       return;
     }
 
+    if (AnnotationTextBox.IsKeyboardFocusWithin)
+    {
+      return;
+    }
+
+    if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control && _selectedRegion.Width > 0)
+    {
+      e.Handled = true;
+      TriggerQuickCopyAndClose();
+      return;
+    }
+
+    if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control && _selectedRegion.Width > 0)
+    {
+      e.Handled = true;
+      TriggerSaveAndMaybeClose();
+      return;
+    }
+
+    if ((e.Key == Key.Delete || e.Key == Key.Back) && HasSelectedAnnotation())
+    {
+      e.Handled = true;
+      DeleteSelectedAnnotation();
+      return;
+    }
+
     if (e.Key == Key.Escape)
     {
-      Close();
+      e.Handled = true;
+      if (AnnotationTextBox.Visibility == Visibility.Visible)
+      {
+        CancelTextAnnotation();
+        Focus();
+      }
+      else if (HasSelectedAnnotation())
+      {
+        ClearSelectedAnnotation();
+      }
+      else if (_isEditMode && _annotationSession?.ActiveTool != ScreenshotAnnotationTool.None)
+      {
+        SetActiveAnnotationTool(ScreenshotAnnotationTool.None);
+      }
+      else
+      {
+        Close();
+      }
     }
     else if (e.Key == Key.Enter && _selectedRegion.Width > 0)
     {
-      CopySelection();
-      Close();
+      e.Handled = true;
+      TriggerQuickCopyAndClose();
     }
+  }
+
+  private void OnSelectionMoveKeyChanged(object sender, WpfKeyEventArgs e)
+  {
+    if (e.Key != Key.Space || !_isEditMode || AnnotationTextBox.IsKeyboardFocusWithin)
+    {
+      return;
+    }
+
+    UpdateSelectionAdjustmentCursor(Mouse.GetPosition(SelectionCanvas));
+    e.Handled = true;
   }
 
   private void UpdateDarkOverlay(Rect? selection)
@@ -1154,20 +1364,19 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     PinSelection();
   }
 
-  private async void BtnCopy_Click(object sender, RoutedEventArgs e)
+  private void BtnCopy_Click(object sender, RoutedEventArgs e)
   {
-    CopySelection();
-    await Task.Delay(350);
-    Close();
+    TriggerQuickCopyAndClose();
   }
 
   private async void BtnOcr_Click(object sender, RoutedEventArgs e)
   {
-    if (_isRunningOcr || _isClosed)
+    if (_isRunningOcr || _isClosingAction || _isClosed)
     {
       return;
     }
 
+    CommitTextAnnotation();
     var output = GetCurrentOutputImage();
     if (output is null)
     {
@@ -1197,6 +1406,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
         try { WpfClipboard.SetText(text); } catch { }
       }
 
+      _isClosingAction = true;
       ShowStatus(LocalizationService.GetString("Screenshot_Status_OcrCopied", "Text copied."));
       await Task.Delay(450);
       if (!_isClosed)
@@ -1258,11 +1468,49 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     return bitmap;
   }
 
-  private async void BtnSave_Click(object sender, RoutedEventArgs e)
+  private void BtnSave_Click(object sender, RoutedEventArgs e)
   {
-    SaveSelection();
-    await Task.Delay(350);
-    Close();
+    TriggerSaveAndMaybeClose();
+  }
+
+  private async void TriggerQuickCopyAndClose()
+  {
+    if (_isClosingAction)
+    {
+      return;
+    }
+
+    _isClosingAction = true;
+    CommitTextAnnotation();
+    CopySelection();
+    await Task.Delay(250);
+    if (!_isClosed)
+    {
+      Close();
+    }
+  }
+
+  private async void TriggerSaveAndMaybeClose()
+  {
+    if (_isClosingAction)
+    {
+      return;
+    }
+
+    CommitTextAnnotation();
+    if (!SaveSelection())
+    {
+      // User cancelled the SaveFileDialog: keep the screenshot overlay open so annotations aren't lost.
+      Focus();
+      return;
+    }
+
+    _isClosingAction = true;
+    await Task.Delay(250);
+    if (!_isClosed)
+    {
+      Close();
+    }
   }
 
   private void BtnCancel_Click(object sender, RoutedEventArgs e)
@@ -1302,19 +1550,27 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     _onGifRecordingRequested?.Invoke(_selectedRegion, dpiScale.DpiScaleX, dpiScale.DpiScaleY);
   }
 
+  private void ToggleAnnotationTool(ScreenshotAnnotationTool tool)
+  {
+    CommitTextAnnotation();
+    ClearSelectedAnnotation();
+    var nextTool = _annotationSession?.ActiveTool == tool ? ScreenshotAnnotationTool.None : tool;
+    SetActiveAnnotationTool(nextTool);
+  }
+
   private void BtnBrush_Click(object sender, RoutedEventArgs e)
   {
-    SetActiveAnnotationTool(ScreenshotAnnotationTool.Brush);
+    ToggleAnnotationTool(ScreenshotAnnotationTool.Brush);
   }
 
   private void BtnText_Click(object sender, RoutedEventArgs e)
   {
-    SetActiveAnnotationTool(ScreenshotAnnotationTool.Text);
+    ToggleAnnotationTool(ScreenshotAnnotationTool.Text);
   }
 
   private void BtnRectangle_Click(object sender, RoutedEventArgs e)
   {
-    SetActiveAnnotationTool(ScreenshotAnnotationTool.Rectangle);
+    ToggleAnnotationTool(ScreenshotAnnotationTool.Rectangle);
   }
 
   private void BtnAnnotationColor_Click(object sender, RoutedEventArgs e)
@@ -1327,15 +1583,25 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
       return;
     }
 
-    if (HasSelectedAnnotation())
+    if (HasSelectedAnnotation() && !_annotationSession.IsMosaicAnnotation(_selectedAnnotationIndex))
     {
       _annotationSession.SetAnnotationColor(_selectedAnnotationIndex, color);
+      if (_editingTextAnnotationIndex == _selectedAnnotationIndex && AnnotationTextBox.Visibility == Visibility.Visible)
+      {
+        AnnotationTextBox.Foreground = new SolidColorBrush(color);
+      }
+
       RefreshSelectedImagePreview();
       UpdateAnnotationToolbarState();
       return;
     }
 
     _annotationSession.SetAnnotationColor(color);
+    if (AnnotationTextBox.Visibility == Visibility.Visible)
+    {
+      AnnotationTextBox.Foreground = new SolidColorBrush(color);
+    }
+
     UpdateAnnotationToolbarState();
   }
 
@@ -1349,12 +1615,23 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     if (HasSelectedAnnotation())
     {
       _annotationSession.SetAnnotationSize(_selectedAnnotationIndex, GetSelectedAnnotationStoredSize(e.NewValue));
+      if (_editingTextAnnotationIndex == _selectedAnnotationIndex && AnnotationTextBox.Visibility == Visibility.Visible)
+      {
+        AnnotationTextBox.FontSize = Math.Max(12, e.NewValue * 4);
+      }
+
       RefreshSelectedImagePreview();
       UpdateAnnotationToolbarState();
       return;
     }
 
     _annotationSession.SetAnnotationSize(e.NewValue);
+    if (AnnotationTextBox.Visibility == Visibility.Visible)
+    {
+      AnnotationTextBox.FontSize = Math.Max(12, e.NewValue * 4);
+    }
+
+    UpdateAnnotationToolbarState();
   }
 
   private void AnnotationSizeSlider_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
@@ -1369,15 +1646,61 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
   private void BtnArrow_Click(object sender, RoutedEventArgs e)
   {
-    SetActiveAnnotationTool(ScreenshotAnnotationTool.Arrow);
+    ToggleAnnotationTool(ScreenshotAnnotationTool.Arrow);
   }
 
   private void BtnMosaic_Click(object sender, RoutedEventArgs e)
   {
-    SetActiveAnnotationTool(ScreenshotAnnotationTool.Mosaic);
+    ToggleAnnotationTool(ScreenshotAnnotationTool.Mosaic);
   }
 
-  private void BtnUndo_Click(object sender, RoutedEventArgs e)
+  private void BtnClear_Click(object sender, RoutedEventArgs e)
+  {
+    if (_annotationSession is null || _annotationSession.Operations.Count == 0)
+    {
+      return;
+    }
+
+    CommitTextAnnotation();
+    _annotationSession.ClearAnnotations();
+    ClearSelectedAnnotation();
+    RefreshSelectedImagePreview();
+    UpdateAnnotationToolbarState();
+  }
+
+  private void BtnDeleteSelectedAnnotation_Click(object sender, RoutedEventArgs e)
+  {
+    DeleteSelectedAnnotation();
+  }
+
+  private void DeleteSelectedAnnotation()
+  {
+    if (_annotationSession is null || !HasSelectedAnnotation())
+    {
+      return;
+    }
+
+    if (_editingTextAnnotationIndex == _selectedAnnotationIndex)
+    {
+      CancelTextAnnotation();
+    }
+
+    if (_annotationSession.RemoveAnnotation(_selectedAnnotationIndex))
+    {
+      _selectedAnnotationIndex = -1;
+      RefreshSelectedImagePreview();
+      UpdateAnnotationToolbarState();
+    }
+  }
+
+  private void UndoAnnotation_CanExecute(object sender, CanExecuteRoutedEventArgs e)
+  {
+    e.CanExecute = _isEditMode && !_isAnnotating && !_isDraggingAnnotation && !_isAdjustingSelection &&
+                   !IsDescendant(AnnotationTextBox, e.OriginalSource as DependencyObject) && _annotationSession?.Operations.Count > 0;
+    e.Handled = true;
+  }
+
+  private void UndoAnnotation_Executed(object sender, ExecutedRoutedEventArgs e)
   {
     if (_annotationSession?.Undo() == true)
     {
@@ -1385,6 +1708,15 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
       RefreshSelectedImagePreview();
       UpdateAnnotationToolbarState();
     }
+
+    e.Handled = true;
+  }
+
+  private void BtnMove_Click(object sender, RoutedEventArgs e)
+  {
+    CommitTextAnnotation();
+    ClearSelectedAnnotation();
+    SetActiveAnnotationTool(ScreenshotAnnotationTool.None);
   }
 
   private void BtnRedraw_Click(object sender, RoutedEventArgs e)
@@ -1394,6 +1726,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
   private void PinSelection()
   {
+    CommitTextAnnotation();
     var output = GetCurrentOutputImage();
     if (output == null)
     {
@@ -1418,6 +1751,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
   private void CopySelection()
   {
+    CommitTextAnnotation();
     var output = GetCurrentOutputImage();
     if (output == null)
     {
@@ -1433,12 +1767,19 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     }
   }
 
-  private void SaveSelection()
+  private bool SaveSelection()
   {
+    CommitTextAnnotation();
     var output = GetCurrentOutputImage();
     if (output == null)
     {
-      return;
+      return false;
+    }
+
+    var savedPath = SaveToFile(output);
+    if (string.IsNullOrWhiteSpace(savedPath))
+    {
+      return false;
     }
 
     if (_settings.ScreenshotAutoCopy)
@@ -1446,29 +1787,29 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
       CopyToClipboard(output);
     }
 
-    var savedPath = SaveToFile(output);
-    if (!string.IsNullOrWhiteSpace(savedPath))
-    {
-      ShowStatus(string.Format(
-        LocalizationService.GetString("Screenshot_Status_SavedTo", "Saved to: {0}"),
-        savedPath));
-    }
+    ShowStatus(string.Format(
+      LocalizationService.GetString("Screenshot_Status_SavedTo", "Saved to: {0}"),
+      savedPath));
+    return true;
   }
 
   private void EnterEditMode(Rect selectionBounds)
   {
     ApplyEditModeState(CreateEditModeState(_selectedRegion, selectionBounds));
     _selectedImage = null;
+    _manualToolbarPosition = null;
+    _isClosingAction = false;
+    ToolbarContainer.Visibility = Visibility.Visible;
+    ToolbarContainer.Opacity = 1;
+    ToolbarContainer.IsHitTestVisible = true;
 
     ApplySelectionBoundsVisual(selectionBounds);
 
     SizeIndicator.Visibility = Visibility.Collapsed;
     ClearAnnotationPreview();
     RefreshSelectedImagePreview();
+    SetActiveAnnotationTool(ScreenshotAnnotationTool.None);
     PositionToolbar(selectionBounds);
-    Toolbar.Visibility = Visibility.Visible;
-
-    SetActiveAnnotationTool(ScreenshotAnnotationTool.Brush);
   }
 
   private void ApplySelectionBoundsVisual(Rect selectionBounds)
@@ -1522,16 +1863,69 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     Canvas.SetTop(handle, centerY - height / 2.0);
   }
 
-  private void PositionToolbar(Rect selectionBounds)
+  internal static (WpfPoint Position, bool PlaceAbove) CalculateToolbarPosition(
+    Rect selectionBounds,
+    WpfSize toolbarSize,
+    WpfSize overlaySize)
   {
-    var toolbarY = selectionBounds.Bottom + 10;
-    if (toolbarY + 40 > Height)
+    const double margin = 8;
+    const double gap = 10;
+    const double inset = 12;
+
+    var maxX = Math.Max(margin, overlaySize.Width - toolbarSize.Width - margin);
+    var maxY = Math.Max(margin, overlaySize.Height - toolbarSize.Height - margin);
+
+    // Align right edge of toolbar with right edge of selection (closest to bottom-right release point).
+    var x = Math.Clamp(selectionBounds.Right - toolbarSize.Width, margin, maxX);
+
+    if (selectionBounds.Bottom + gap + toolbarSize.Height <= overlaySize.Height - margin)
     {
-      toolbarY = selectionBounds.Top - 50;
+      return (new WpfPoint(x, selectionBounds.Bottom + gap), false);
     }
 
-    Canvas.SetLeft(Toolbar, selectionBounds.Left);
-    Canvas.SetTop(Toolbar, toolbarY);
+    if (selectionBounds.Top - gap - toolbarSize.Height >= margin)
+    {
+      return (new WpfPoint(x, selectionBounds.Top - gap - toolbarSize.Height), true);
+    }
+
+    // Fullscreen / tall selection fallback: tuck cleanly inside bottom-right of selection.
+    var innerX = Math.Clamp(selectionBounds.Right - toolbarSize.Width - inset, margin, maxX);
+    var innerY = Math.Clamp(selectionBounds.Bottom - toolbarSize.Height - inset, margin, maxY);
+    return (new WpfPoint(innerX, innerY), false);
+  }
+
+  private void PositionToolbar(Rect selectionBounds)
+  {
+    if (ToolbarContainer.Visibility != Visibility.Visible || selectionBounds.IsEmpty)
+    {
+      return;
+    }
+
+    ToolbarContainer.Measure(new WpfSize(double.PositiveInfinity, double.PositiveInfinity));
+    var toolbarSize = ToolbarContainer.DesiredSize;
+    var overlaySize = new WpfSize(
+      Width > 0 ? Width : ActualWidth,
+      Height > 0 ? Height : ActualHeight);
+
+    if (_manualToolbarPosition is { } manualPos)
+    {
+      Grid.SetRow(Toolbar, 0);
+      Grid.SetRow(AnnotationStyleBar, 1);
+      AnnotationStyleBar.Margin = new Thickness(0, 6, 0, 0);
+      var clampedX = Math.Clamp(manualPos.X, 8, Math.Max(8, overlaySize.Width - toolbarSize.Width - 8));
+      var clampedY = Math.Clamp(manualPos.Y, 8, Math.Max(8, overlaySize.Height - toolbarSize.Height - 8));
+      Canvas.SetLeft(ToolbarContainer, clampedX);
+      Canvas.SetTop(ToolbarContainer, clampedY);
+      return;
+    }
+
+    var (position, placeAbove) = CalculateToolbarPosition(selectionBounds, toolbarSize, overlaySize);
+    Grid.SetRow(Toolbar, placeAbove ? 1 : 0);
+    Grid.SetRow(AnnotationStyleBar, placeAbove ? 0 : 1);
+    AnnotationStyleBar.Margin = placeAbove ? new Thickness(0, 0, 0, 6) : new Thickness(0, 6, 0, 0);
+
+    Canvas.SetLeft(ToolbarContainer, position.X);
+    Canvas.SetTop(ToolbarContainer, position.Y);
   }
 
   private async void ShowStatus(string message)
@@ -1550,20 +1944,21 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
   private void PositionStatusBadge()
   {
-    var left = Canvas.GetLeft(Toolbar);
+    var left = Canvas.GetLeft(ToolbarContainer);
     if (double.IsNaN(left))
     {
       left = 20;
     }
 
-    var top = Canvas.GetTop(Toolbar);
+    var top = Canvas.GetTop(ToolbarContainer);
     if (double.IsNaN(top))
     {
       top = 60;
     }
 
+    var badgeTop = top > 48 ? top - 38 : top + ToolbarContainer.ActualHeight + 8;
     Canvas.SetLeft(StatusBadge, Math.Max(10, left));
-    Canvas.SetTop(StatusBadge, Math.Max(10, top - 36));
+    Canvas.SetTop(StatusBadge, Math.Clamp(badgeTop, 10, Math.Max(10, Height - 40)));
   }
 
   private void SetActiveAnnotationTool(ScreenshotAnnotationTool tool)
@@ -1578,6 +1973,13 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     Cursor = GetCursorForActiveAnnotationTool();
   }
 
+  private static void ApplyToolButtonState(WpfButton button, bool isActive)
+  {
+    button.Background = isActive ? ActiveToolBackground : WpfBrushes.Transparent;
+    button.BorderBrush = isActive ? ActiveToolBorder : WpfBrushes.Transparent;
+    button.Foreground = isActive ? ActiveToolForeground : DefaultToolForeground;
+  }
+
   private void UpdateAnnotationToolbarState()
   {
     if (_annotationSession is null)
@@ -1585,19 +1987,33 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
       return;
     }
 
-    var selectedBackground = new SolidColorBrush(WpfColor.FromArgb(102, 0, 183, 255));
-    var transparentBackground = WpfBrushes.Transparent;
+    ApplyToolButtonState(BtnMove, _annotationSession.ActiveTool == ScreenshotAnnotationTool.None);
+    ApplyToolButtonState(BtnBrush, _annotationSession.ActiveTool == ScreenshotAnnotationTool.Brush);
+    ApplyToolButtonState(BtnText, _annotationSession.ActiveTool == ScreenshotAnnotationTool.Text);
+    ApplyToolButtonState(BtnRectangle, _annotationSession.ActiveTool == ScreenshotAnnotationTool.Rectangle);
+    ApplyToolButtonState(BtnArrow, _annotationSession.ActiveTool == ScreenshotAnnotationTool.Arrow);
+    ApplyToolButtonState(BtnMosaic, _annotationSession.ActiveTool == ScreenshotAnnotationTool.Mosaic);
 
-    BtnBrush.Background = _annotationSession.ActiveTool == ScreenshotAnnotationTool.Brush ? selectedBackground : transparentBackground;
-    BtnText.Background = _annotationSession.ActiveTool == ScreenshotAnnotationTool.Text ? selectedBackground : transparentBackground;
-    BtnRectangle.Background = _annotationSession.ActiveTool == ScreenshotAnnotationTool.Rectangle ? selectedBackground : transparentBackground;
-    BtnArrow.Background = _annotationSession.ActiveTool == ScreenshotAnnotationTool.Arrow ? selectedBackground : transparentBackground;
-    BtnMosaic.Background = _annotationSession.ActiveTool == ScreenshotAnnotationTool.Mosaic ? selectedBackground : transparentBackground;
-    BtnUndo.IsEnabled = _annotationSession.Operations.Count > 0;
+    var hasOperations = _annotationSession.Operations.Count > 0;
+    BtnUndo.IsEnabled = hasOperations;
+    BtnClear.IsEnabled = hasOperations;
+
+    var hasSelected = HasSelectedAnnotation();
+    var isMosaicContext = hasSelected
+      ? _annotationSession.IsMosaicAnnotation(_selectedAnnotationIndex)
+      : _annotationSession.ActiveTool == ScreenshotAnnotationTool.Mosaic;
+
+    var showStyleBar = _annotationSession.ActiveTool != ScreenshotAnnotationTool.None || hasSelected;
+    AnnotationStyleBar.Visibility = showStyleBar ? Visibility.Visible : Visibility.Collapsed;
+    SelectedAnnotationBadge.Visibility = hasSelected ? Visibility.Visible : Visibility.Collapsed;
+    DeleteSelectedDivider.Visibility = hasSelected ? Visibility.Visible : Visibility.Collapsed;
+    BtnDeleteSelectedAnnotation.Visibility = hasSelected ? Visibility.Visible : Visibility.Collapsed;
+    AnnotationColorDivider.Visibility = isMosaicContext ? Visibility.Collapsed : Visibility.Visible;
+    AnnotationColorPanel.Visibility = isMosaicContext ? Visibility.Collapsed : Visibility.Visible;
 
     var toolbarColor = _annotationSession.CurrentColor;
     var toolbarSize = _annotationSession.CurrentSize;
-    if (HasSelectedAnnotation())
+    if (hasSelected)
     {
       toolbarColor = _annotationSession.GetAnnotationColor(_selectedAnnotationIndex) ?? toolbarColor;
       toolbarSize = GetSelectedAnnotationSliderSize(_selectedAnnotationIndex) ?? toolbarSize;
@@ -1611,6 +2027,12 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
       {
         AnnotationSizeSlider.Value = clampedToolbarSize;
       }
+
+      AnnotationSizeValueText.Text = $"{Math.Round(clampedToolbarSize):0}px";
+      var dotSize = Math.Clamp(clampedToolbarSize * 1.4 + 2.5, 4, 15);
+      AnnotationSizeDot.Width = dotSize;
+      AnnotationSizeDot.Height = dotSize;
+      AnnotationSizeDot.Fill = isMosaicContext ? MosaicPreviewBrush : new SolidColorBrush(toolbarColor);
     }
     finally
     {
@@ -1618,6 +2040,37 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     }
 
     UpdateColorPaletteState(toolbarColor);
+    UpdateSelectedAnnotationOutline();
+    if (!_isAdjustingSelection && !_selectionBounds.IsEmpty)
+    {
+      PositionToolbar(_selectionBounds);
+    }
+  }
+
+  private void UpdateSelectedAnnotationOutline()
+  {
+    if (_annotationSession is null ||
+        !HasSelectedAnnotation() ||
+        _editingTextAnnotationIndex == _selectedAnnotationIndex ||
+        _annotationSession.GetAnnotationBounds(_selectedAnnotationIndex) is not { } imageBounds)
+    {
+      SelectedAnnotationOutline.Visibility = Visibility.Collapsed;
+      return;
+    }
+
+    var scaleX = GetEditScaleX();
+    var scaleY = GetEditScaleY();
+    const double pad = 6;
+    var left = imageBounds.Left / scaleX - pad;
+    var top = imageBounds.Top / scaleY - pad;
+    var width = Math.Max(12, imageBounds.Width / scaleX + pad * 2);
+    var height = Math.Max(12, imageBounds.Height / scaleY + pad * 2);
+
+    Canvas.SetLeft(SelectedAnnotationOutline, left);
+    Canvas.SetTop(SelectedAnnotationOutline, top);
+    SelectedAnnotationOutline.Width = width;
+    SelectedAnnotationOutline.Height = height;
+    SelectedAnnotationOutline.Visibility = Visibility.Visible;
   }
 
   private void UpdateColorPaletteState(WpfColor selectedColor)
@@ -1637,8 +2090,8 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
       var isSelected = button.Tag is string colorText &&
                        WpfColorConverter.ConvertFromString(colorText) is WpfColor color &&
                        color == selectedColor;
-      button.BorderBrush = isSelected ? WpfBrushes.White : new SolidColorBrush(WpfColor.FromArgb(102, 255, 255, 255));
-      button.BorderThickness = isSelected ? new Thickness(2) : new Thickness(1);
+      button.BorderBrush = isSelected ? WpfBrushes.White : ColorUnselectedBorder;
+      button.BorderThickness = isSelected ? new Thickness(2.5) : new Thickness(1.5);
     }
   }
 
@@ -1658,6 +2111,49 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     CaptureMouse();
   }
 
+  private bool TryBeginTextAnnotationReEdit(WpfPoint editSurfacePoint)
+  {
+    if (_annotationSession is null || _annotationSession.Operations.Count == 0)
+    {
+      return false;
+    }
+
+    var clampedPoint = GetClampedEditSurfacePoint(editSurfacePoint);
+    var imagePoint = CreateAnnotationImagePoint(
+      clampedPoint,
+      _annotationSession.CanvasSize,
+      GetSelectedImagePreviewDisplaySize());
+    var operationIndex = _annotationSession.FindAnnotationAt(imagePoint, GetAnnotationHitTolerance());
+    if (operationIndex is null ||
+        _annotationSession.Operations[operationIndex.Value] is not TextAnnotationOperation textOp)
+    {
+      return false;
+    }
+
+    ClearAnnotationPreview();
+    _selectedAnnotationIndex = operationIndex.Value;
+    _editingTextAnnotationIndex = operationIndex.Value;
+
+    var scaleX = GetEditScaleX();
+    var scaleY = GetEditScaleY();
+    var avgScale = (scaleX + scaleY) / 2.0;
+    if (avgScale <= 0)
+    {
+      avgScale = 1.0;
+    }
+
+    AnnotationTextBox.Text = textOp.Text;
+    AnnotationTextBox.Foreground = new SolidColorBrush(textOp.Color);
+    AnnotationTextBox.FontSize = Math.Max(12, textOp.FontSize / avgScale);
+    Canvas.SetLeft(AnnotationTextBox, Math.Max(0, textOp.Location.X / scaleX));
+    Canvas.SetTop(AnnotationTextBox, Math.Max(0, textOp.Location.Y / scaleY));
+    AnnotationTextBox.Visibility = Visibility.Visible;
+    AnnotationTextBox.Focus();
+    AnnotationTextBox.SelectAll();
+    UpdateAnnotationToolbarState();
+    return true;
+  }
+
   private void BeginTextAnnotation(WpfPoint point)
   {
     if (_annotationSession is null)
@@ -1666,10 +2162,11 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     }
 
     ClearAnnotationPreview();
+    _editingTextAnnotationIndex = -1;
     var clampedPoint = GetClampedEditSurfacePoint(point);
     AnnotationTextBox.Text = string.Empty;
     AnnotationTextBox.Foreground = new SolidColorBrush(_annotationSession.CurrentColor);
-    AnnotationTextBox.FontSize = _annotationSession.CurrentSize * 4;
+    AnnotationTextBox.FontSize = Math.Max(12, _annotationSession.CurrentSize * 4);
     Canvas.SetLeft(AnnotationTextBox, clampedPoint.X);
     Canvas.SetTop(AnnotationTextBox, clampedPoint.Y);
     AnnotationTextBox.Visibility = Visibility.Visible;
@@ -1684,23 +2181,34 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     }
 
     var text = AnnotationTextBox.Text;
-    var previewLocation = new WpfPoint(
-      Canvas.GetLeft(AnnotationTextBox),
-      Canvas.GetTop(AnnotationTextBox));
-    var imageLocation = CreateAnnotationImagePoint(
-      previewLocation,
-      _annotationSession.CanvasSize,
-      GetSelectedImagePreviewDisplaySize());
-    var fontSize = (_annotationSession.CurrentSize * 4) * ((GetEditScaleX() + GetEditScaleY()) / 2.0);
-
-    _annotationSession.CommitText(imageLocation, text, _annotationSession.CurrentColor, fontSize);
+    var editIndex = _editingTextAnnotationIndex;
     CancelTextAnnotation();
+
+    if (editIndex >= 0 && editIndex < _annotationSession.Operations.Count)
+    {
+      _annotationSession.SetTextAnnotationText(editIndex, text);
+      NormalizeSelectedAnnotation();
+    }
+    else
+    {
+      var previewLocation = new WpfPoint(
+        Canvas.GetLeft(AnnotationTextBox),
+        Canvas.GetTop(AnnotationTextBox));
+      var imageLocation = CreateAnnotationImagePoint(
+        previewLocation,
+        _annotationSession.CanvasSize,
+        GetSelectedImagePreviewDisplaySize());
+      var fontSize = Math.Max(12, _annotationSession.CurrentSize * 4) * ((GetEditScaleX() + GetEditScaleY()) / 2.0);
+      _annotationSession.CommitText(imageLocation, text, _annotationSession.CurrentColor, fontSize);
+    }
+
     RefreshSelectedImagePreview();
     UpdateAnnotationToolbarState();
   }
 
   private void CancelTextAnnotation()
   {
+    _editingTextAnnotationIndex = -1;
     AnnotationTextBox.Visibility = Visibility.Collapsed;
     AnnotationTextBox.Text = string.Empty;
   }
@@ -1710,6 +2218,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     if (ShouldCommitTextAnnotationKey(e.Key, Keyboard.Modifiers))
     {
       CommitTextAnnotation();
+      Focus();
       e.Handled = true;
       return;
     }
@@ -1717,6 +2226,8 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     if (e.Key == Key.Escape)
     {
       CancelTextAnnotation();
+      UpdateSelectedAnnotationOutline();
+      Focus();
       e.Handled = true;
     }
   }
@@ -1850,10 +2361,10 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     AnnotationStrokePreview.Data = new PathGeometry([figure]);
     AnnotationStrokePreview.Fill = WpfBrushes.Transparent;
     AnnotationStrokePreview.Stroke = _annotationSession.ActiveTool == ScreenshotAnnotationTool.Mosaic
-      ? new SolidColorBrush(WpfColor.FromRgb(255, 170, 0))
+      ? MosaicPreviewBrush
       : new SolidColorBrush(_annotationSession.CurrentColor);
     AnnotationStrokePreview.StrokeThickness = _annotationSession.ActiveTool == ScreenshotAnnotationTool.Mosaic
-      ? MosaicPreviewThickness
+      ? _annotationSession.CurrentSize * MosaicSizeMultiplier
       : _annotationSession.CurrentSize;
     AnnotationStrokePreview.Visibility = Visibility.Visible;
   }
@@ -1932,6 +2443,9 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   private void ResetSelection()
   {
     _isSelecting = false;
+    _isDraggingToolbar = false;
+    _manualToolbarPosition = null;
+    _editingTextAnnotationIndex = -1;
     ResetSelectionAdjustmentState();
     ResetAnnotationDragState();
     ClearSelectedAnnotation();
@@ -1942,8 +2456,10 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     ReleaseMouseCapture();
     SelectionRect.Visibility = Visibility.Collapsed;
     SelectionHandleCanvas.Visibility = Visibility.Collapsed;
+    SelectedAnnotationOutline.Visibility = Visibility.Collapsed;
     EditSurface.Visibility = Visibility.Collapsed;
-    Toolbar.Visibility = Visibility.Collapsed;
+    ToolbarContainer.Visibility = Visibility.Collapsed;
+    AnnotationStyleBar.Visibility = Visibility.Collapsed;
     StatusBadge.Visibility = Visibility.Collapsed;
     OverlayHint.Visibility = Visibility.Visible;
     SizeIndicator.Visibility = Visibility.Collapsed;
@@ -2012,9 +2528,12 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
       scale = 1.0;
     }
 
-    return _annotationSession.Operations[operationIndex] is TextAnnotationOperation
-      ? storedSize / (scale * 4.0)
-      : storedSize / scale;
+    return _annotationSession.Operations[operationIndex] switch
+    {
+      TextAnnotationOperation => storedSize / (scale * 4.0),
+      BrushStrokeAnnotationOperation { IsMosaic: true } => storedSize / (scale * MosaicSizeMultiplier),
+      _ => storedSize / scale,
+    };
   }
 
   private double GetSelectedAnnotationStoredSize(double sliderSize)
@@ -2025,9 +2544,12 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
       scale = 1.0;
     }
 
-    return _annotationSession?.Operations[_selectedAnnotationIndex] is TextAnnotationOperation
-      ? sliderSize * 4.0 * scale
-      : sliderSize * scale;
+    return _annotationSession?.Operations[_selectedAnnotationIndex] switch
+    {
+      TextAnnotationOperation => sliderSize * 4.0 * scale,
+      BrushStrokeAnnotationOperation { IsMosaic: true } => sliderSize * MosaicSizeMultiplier * scale,
+      _ => sliderSize * scale,
+    };
   }
 
   private void BeginSelectionAdjustment(SelectionAdjustmentKind kind, WpfPoint point)
@@ -2040,12 +2562,19 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     ClearAnnotationPreview();
     ResetAnnotationDragState();
     _annotationPoints.Clear();
+    _manualToolbarPosition = null;
     _isAdjustingSelection = true;
     _selectionAdjustmentKind = kind;
     _selectionAdjustmentStartPoint = point;
     _selectionAdjustmentStartBounds = _selectionBounds;
     Cursor = GetCursorForSelectionAdjustment(kind);
     SizeIndicator.Visibility = Visibility.Visible;
+    if (kind != SelectionAdjustmentKind.Move)
+    {
+      ToolbarContainer.Opacity = 0;
+      ToolbarContainer.IsHitTestVisible = false;
+    }
+
     CaptureMouse();
   }
 
@@ -2064,12 +2593,16 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
       new WpfSize(Width, Height),
       MinimumSelectionSizeDip);
 
-    var previousBounds = _selectionBounds;
-    _selectionBounds = adjustedBounds;
-    _selectedRegion = CreatePixelSelectionRegion(adjustedBounds);
-    ApplySelectionBoundsVisual(adjustedBounds);
-    if (ShouldRefreshSelectionPreviewAfterBoundsChange(previousBounds, adjustedBounds))
+    if (ShouldRefreshSelectionPreviewAfterBoundsChange(_selectionBounds, adjustedBounds))
     {
+      var selectedRegion = CreatePixelSelectionRegion(adjustedBounds);
+      if (_selectionAdjustmentKind == SelectionAdjustmentKind.Move)
+      {
+        selectedRegion = CreateMovedPixelSelectionRegion(_selectedRegion, selectedRegion, _metrics.VirtualScreenPx);
+      }
+
+      ApplyEditModeState(AdjustEditModeSelection(CaptureEditModeState(), selectedRegion, adjustedBounds, _selectionAdjustmentKind));
+      ApplySelectionBoundsVisual(adjustedBounds);
       RefreshSelectedImagePreview();
     }
 
@@ -2081,19 +2614,11 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     UpdateSelectionAdjustment(point);
     ResetSelectionAdjustmentState();
     ReleaseMouseCapture();
-    RebuildAnnotationSessionForAdjustedSelection();
     SizeIndicator.Visibility = Visibility.Collapsed;
+    ToolbarContainer.Opacity = 1;
+    ToolbarContainer.IsHitTestVisible = true;
     UpdateAnnotationToolbarState();
     UpdateSelectionAdjustmentCursor(point);
-  }
-
-  private void RebuildAnnotationSessionForAdjustedSelection()
-  {
-    var activeTool = _annotationSession?.ActiveTool ?? ScreenshotAnnotationTool.Brush;
-    ApplyEditModeState(CreateEditModeState(_selectedRegion, _selectionBounds));
-    _selectedImage = null;
-    RefreshSelectedImagePreview();
-    SetActiveAnnotationTool(activeTool);
   }
 
   private void ResetSelectionAdjustmentState()
@@ -2106,28 +2631,43 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
   private void UpdateSelectionAdjustmentCursor(WpfPoint point)
   {
-    if (!_isEditMode || _isAnnotating || _isDraggingAnnotation || _isSelecting)
+    if (!_isEditMode || _isAnnotating || _isDraggingAnnotation || _isAdjustingSelection || _isSelecting || _isDraggingToolbar)
     {
       return;
     }
 
-    var kind = HitTestSelectionAdjustment(
+    var resizeKind = HitTestSelectionAdjustment(
       _selectionBounds,
       point,
       SelectionResizeHandleSizeDip,
-      SelectionMoveBorderToleranceDip);
-    Cursor = kind == SelectionAdjustmentKind.None
-      ? GetCursorForActiveAnnotationTool()
-      : GetCursorForSelectionAdjustment(kind);
+      SelectionMoveBorderToleranceDip,
+      moveSelection: false);
+    if (resizeKind != SelectionAdjustmentKind.None)
+    {
+      Cursor = GetCursorForSelectionAdjustment(resizeKind);
+      return;
+    }
+
+    if (IsSelectionMoveRequested() && _selectionBounds.Contains(point))
+    {
+      Cursor = WpfCursors.SizeAll;
+      return;
+    }
+
+    Cursor = GetCursorForActiveAnnotationTool();
+  }
+
+  private bool IsSelectionMoveRequested()
+  {
+    return _annotationSession?.ActiveTool == ScreenshotAnnotationTool.None || Keyboard.IsKeyDown(Key.Space);
   }
 
   private void UpdateSizeIndicator(Rect selectionBounds)
   {
-    var previewRegion = CreatePixelSelectionRegion(selectionBounds);
-    SizeText.Text = $"{previewRegion.Width} x {previewRegion.Height}";
+    SizeText.Text = $"{_selectedRegion.Width} x {_selectedRegion.Height}";
     SizeIndicator.Visibility = Visibility.Visible;
     Canvas.SetLeft(SizeIndicator, selectionBounds.Left);
-    Canvas.SetTop(SizeIndicator, selectionBounds.Top - 28);
+    Canvas.SetTop(SizeIndicator, selectionBounds.Top > 30 ? selectionBounds.Top - 28 : selectionBounds.Top + 8);
   }
 
   private static WpfCursor GetCursorForSelectionAdjustment(SelectionAdjustmentKind kind)
@@ -2194,6 +2734,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     {
       _lastAnnotationDragImagePoint = imagePoint;
       RefreshSelectedImagePreview();
+      UpdateSelectedAnnotationOutline();
     }
   }
 
@@ -2255,10 +2796,11 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   private double GetStrokeThickness(ScreenshotAnnotationTool tool)
   {
     var scale = (GetEditScaleX() + GetEditScaleY()) / 2.0;
+    var currentSize = _annotationSession?.CurrentSize ?? BrushPreviewThickness;
     return tool switch
     {
-      ScreenshotAnnotationTool.Mosaic => MosaicPreviewThickness * scale,
-      _ => (_annotationSession?.CurrentSize ?? BrushPreviewThickness) * scale,
+      ScreenshotAnnotationTool.Mosaic => currentSize * MosaicSizeMultiplier * scale,
+      _ => currentSize * scale,
     };
   }
 
@@ -2414,7 +2956,9 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
         return true;
       }
 
-      child = System.Windows.Media.VisualTreeHelper.GetParent(child);
+      child = child is Visual or System.Windows.Media.Media3D.Visual3D
+        ? VisualTreeHelper.GetParent(child)
+        : LogicalTreeHelper.GetParent(child);
     }
 
     return false;

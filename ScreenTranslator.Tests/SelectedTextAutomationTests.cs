@@ -14,6 +14,22 @@ public sealed class TextSelectionAutomationCollection;
 [Collection("Text selection automation")]
 public sealed class SelectedTextAutomationTests
 {
+  [Fact]
+  public void PrefetchService_CanStartAndDisposeItsNativeHooksWithoutShowingAWindow()
+  {
+    WpfTestThread.Run(() =>
+    {
+      var foreground = NativeMethods.GetForegroundWindow();
+      using (var service = SelectedTextPrefetchService.TryStart(() => ["Ctrl+1", "Ctrl+Q"]))
+      {
+        Assert.NotNull(service);
+        Assert.Same(service, SelectedTextPrefetchService.Current);
+        Assert.Equal(foreground, NativeMethods.GetForegroundWindow());
+      }
+      Assert.Null(SelectedTextPrefetchService.Current);
+    });
+  }
+
   [Theory]
   [InlineData(true)]
   [InlineData(false)]
@@ -48,7 +64,7 @@ public sealed class SelectedTextAutomationTests
         Assert.NotNull(editor);
         return SelectedTextAutomation.ReadSelection(editor, cancel.Token);
       }).WaitAsync(cancel.Token);
-      Assert.Equal(selectText ? "大语言模型" : null, result);
+      Assert.Equal(selectText ? "大语言模型" : string.Empty, result);
     }
     finally { WpfTestThread.Run(() => window?.Close()); }
   }

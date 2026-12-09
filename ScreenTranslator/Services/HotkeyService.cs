@@ -127,7 +127,7 @@ public sealed class HotkeyService : IDisposable
 
   private static bool IsKeyDown(uint key) => (NativeMethods.GetAsyncKeyState((int)key) & 0x8000) != 0;
 
-  private static bool TryParseHotkey(string hotkey, out uint mods, out uint vk, out string error)
+  internal static bool TryParseHotkey(string hotkey, out uint mods, out uint vk, out string error)
   {
     mods = 0;
     vk = 0;

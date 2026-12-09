@@ -71,10 +71,17 @@ git push origin v1.0.3
 - Drag to select. Selection is clamped to the monitor where the gesture starts.
 - A translation bubble appears above the selected region.
 - Screenshot hotkey: `Ctrl+Alt+S`
-- Screenshot edit toolbar order: `Save`, `Copy`, `Long Screenshot`, `Redraw`, `Pin`, `Brush`, `Rectangle`, `Mosaic`, `Undo`, `Cancel`
+- Screenshot edit toolbar order: `Save`, `Copy`, `Long Screenshot`, `GIF`, `Redraw`, `Pin`, `Move`, `Brush`, `Text`, `Rectangle`, `Arrow`, `Mosaic`, `Undo`, `Cancel`
+- `Ctrl+Z` undoes the last annotation in rectangular and freeform screenshots. While editing text, it undoes text changes.
+- Drag the selection edges or handles to resize; annotations keep their screen positions and cropped portions reappear when expanded again.
+- Choose `Move` and drag inside the selection, or hold `Space` while dragging with any annotation tool, to move the selection and its annotations without changing its size.
 
 ## Recent Fixes
 
+- Long screenshots now align text seams to individual pixels, reject ambiguous white-space matches, and preserve fixed side navigation only once. Identical frames are not appended; manual capture stays active until Stop, and automatic bottom detection requires stable content across the full viewport. Mismatches pause for repair instead of terminating after repeated skips.
+- Query and translation track the foreground text selection ahead of the hotkey. A fresh selection snapshot can immediately choose text or region capture. Mouse, keyboard, focus, and selection changes invalidate old snapshots; unreadable or expired state still uses live text capture and copy fallback. Selection text stays in memory, and background tracking never copies or queries a provider.
+- Immediate routing requires a current, readable selection state. Applications without reliable accessibility still need live copy fallback; an unknown state is never assumed to mean no selection.
+- Query and translation hotkeys skip clipboard copying when Windows reports an empty text selection. Accessibility probing is capped at 150 ms, and clipboard fallback polls every 10 ms without a fixed settling delay, while retaining the 360 ms allowance for delayed copy responses.
 - Selected-text capture now reads the foreground application's selected range through native Windows UIA3 before trying Ctrl+C. Browser text queries no longer rely solely on simulated copy; clipboard fallback preserves held Ctrl and waits for other modifiers to be released. Hosted Windows checks cover real Chrome and Edge web selections.
 - Added application updates in Settings > General and the tray menu. Checks run 10 seconds after startup and every 6 hours, and can be disabled. Download and installation start when the user clicks the update button.
 - Update installers retain the existing install directory and user/admin mode, wait for the old process to exit, and restart with the same settings profile. Users of versions without an updater need to manually install an updater-enabled release once.
