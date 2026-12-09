@@ -71,13 +71,20 @@ git push origin v1.0.3
 - Drag to select. Selection is clamped to the monitor where the gesture starts.
 - A translation bubble appears above the selected region.
 - Screenshot hotkey: `Ctrl+Alt+S`
-- Screenshot edit toolbar order: `Save`, `Copy`, `Long Screenshot`, `GIF`, `Redraw`, `Pin`, `Move`, `Brush`, `Text`, `Rectangle`, `Arrow`, `Mosaic`, `Undo`, `Cancel`
+- Screenshot edit toolbar order: `Move`, `Rectangle`, `Arrow`, `Brush`, `Mosaic`, `Text`, `Undo`, `Clear`, `Long Screenshot`, `GIF`, `Redraw`, `Pin`, `OCR`, `Save`, `Cancel`, `Copy`
+- `Ctrl+Shift+C` (or the `OCR` toolbar button) extracts text from the selected screenshot region directly to the clipboard in both rectangular and freeform modes.
 - `Ctrl+Z` undoes the last annotation in rectangular and freeform screenshots. While editing text, it undoes text changes.
 - Drag the selection edges or handles to resize; annotations keep their screen positions and cropped portions reappear when expanded again.
 - Choose `Move` and drag inside the selection, or hold `Space` while dragging with any annotation tool, to move the selection and its annotations without changing its size.
 
 ## Recent Fixes
 
+- Accelerated screenshot startup on multi-monitor setups by removing `AllowsTransparency` from full-screen screenshot overlays (restoring hardware acceleration) and switching to zero-copy native DIB/section capture that only `BitBlt`s active monitor regions.
+- Fixed screenshot and freeform overlay zoom/offset on mixed-DPI multi-monitor setups by aligning overlay metrics with the active native window render DPI and updating layout on `OnDpiChanged`.
+- Added OCR engine fallback when the requested Windows OCR language pack is not installed (automatically falls back to an installed Windows OCR language pack instead of failing).
+- Added in-bubble quick currency switching (`CNY` / `USD` / `EUR` / `JPY`) for Lookup Anything price results using cached local exchange rates with zero extra LLM calls.
+- Added pure OCR text extraction (`OCR` button / `Ctrl+Shift+C`) to both rectangular and freeform screenshot toolbars.
+- Extended Paste History (`Ctrl+Shift+V`) to store and preview clipboard images alongside text entries.
 - Long screenshots now align text seams to individual pixels, reject ambiguous white-space matches, and preserve fixed side navigation only once. Identical frames are not appended; manual capture stays active until Stop, and automatic bottom detection requires stable content across the full viewport. Mismatches pause for repair instead of terminating after repeated skips.
 - Query and translation track the foreground text selection ahead of the hotkey. A fresh selection snapshot can immediately choose text or region capture. Mouse, keyboard, focus, and selection changes invalidate old snapshots; unreadable or expired state still uses live text capture and copy fallback. Selection text stays in memory, and background tracking never copies or queries a provider.
 - Immediate routing requires a current, readable selection state. Applications without reliable accessibility still need live copy fallback; an unknown state is never assumed to mean no selection.

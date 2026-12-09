@@ -2,8 +2,10 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using ScreenTranslator.Interop;
 using ScreenTranslator.Models;
 using ScreenTranslator.Services;
 using WinRect = System.Drawing.Rectangle;
@@ -66,16 +68,27 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
   private WinRect _virtualScreenPx;
   private double _dpiScaleX = 1.0;
   private double _dpiScaleY = 1.0;
+  private bool _isClosed;
+  private bool _isSyncingOverlayBounds;
+  private bool _isRunningOcr;
+  private bool _isClosingAction;
   private PathGeometry? _completedGeometry;
   private Rect _boundingRect;
 
   public FreeformScreenshotWindow(
     AppSettings settings,
-    Action<BitmapSource, WinRect, double, double> onPinRequested)
+    Action<BitmapSource, WinRect, double, double> onPinRequested,
+    BitmapSource? initialCapturedScreen = null)
   {
     _settings = settings;
     _onPinRequested = onPinRequested;
+    _capturedScreen = initialCapturedScreen;
     InitializeComponent();
+
+    if (_capturedScreen is not null)
+    {
+      BackgroundImage.Source = _capturedScreen;
+    }
 
     Loaded += OnLoaded;
     MouseLeftButtonDown += OnMouseLeftButtonDown;
@@ -92,39 +105,156 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
     return brush;
   }
 
+  protected override void OnSourceInitialized(EventArgs e)
+  {
+    base.OnSourceInitialized(e);
+    var hwnd = new WindowInteropHelper(this).Handle;
+    if (hwnd != IntPtr.Zero)
+    {
+      var cornerPreference = NativeMethods.DWMWCP_DONOTROUND;
+      _ = NativeMethods.DwmSetWindowAttribute(
+        hwnd,
+        NativeMethods.DWMWA_WINDOW_CORNER_PREFERENCE,
+        ref cornerPreference,
+        sizeof(int));
+    }
+  }
+
   private void OnLoaded(object sender, RoutedEventArgs e)
   {
-    RefreshDpiScale();
     _virtualScreenPx = ScreenMetricsService.GetVirtualScreenBoundsPx();
-    CaptureAllScreens(_virtualScreenPx);
+    if (_capturedScreen is null)
+    {
+      var hiddenForCapture = false;
+      if (IsVisible)
+      {
+        hiddenForCapture = true;
+        Hide();
+      }
 
-    Left = _virtualScreenPx.Left / _dpiScaleX;
-    Top = _virtualScreenPx.Top / _dpiScaleY;
-    Width = Math.Max(1, _virtualScreenPx.Width / _dpiScaleX);
-    Height = Math.Max(1, _virtualScreenPx.Height / _dpiScaleY);
-    ScreenMetricsService.PositionWindowAtPixelBounds(this, _virtualScreenPx);
+      try
+      {
+        _capturedScreen = CaptureAllScreensBitmapSource(_virtualScreenPx);
+      }
+      finally
+      {
+        if (hiddenForCapture && !_isClosed)
+        {
+          Show();
+        }
+      }
+    }
 
+    ApplyOverlayLayout();
     UpdateDarkOverlay(null);
 
     Focus();
     Cursor = WpfCursors.Pen;
   }
 
-  private void CaptureAllScreens(WinRect virtualScreenPx)
+  protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
   {
-    var left = virtualScreenPx.Left;
-    var top = virtualScreenPx.Top;
-    var width = virtualScreenPx.Width;
-    var height = virtualScreenPx.Height;
+    base.OnDpiChanged(oldDpi, newDpi);
+    if (_isClosed || !IsVisible || _isSyncingOverlayBounds)
+    {
+      return;
+    }
 
-    using var bitmap = new System.Drawing.Bitmap(width, height);
-    using var graphics = System.Drawing.Graphics.FromImage(bitmap);
-    graphics.CopyFromScreen(left, top, 0, 0, new System.Drawing.Size(width, height));
+    ApplyOverlayLayout(newDpi);
+    UpdateDarkOverlay(_completedGeometry);
+  }
 
-    _capturedScreen = ConvertToBitmapSource(bitmap);
-    BackgroundImage.Source = _capturedScreen;
-    BackgroundImage.Width = Math.Max(1, width / _dpiScaleX);
-    BackgroundImage.Height = Math.Max(1, height / _dpiScaleY);
+  protected override void OnClosed(EventArgs e)
+  {
+    _isClosed = true;
+    base.OnClosed(e);
+  }
+
+  internal static Rect CalculateOverlayBoundsDip(WinRect virtualScreenPx, double dpiScaleX, double dpiScaleY)
+  {
+    var safeDpiX = double.IsFinite(dpiScaleX) && dpiScaleX > 0 ? dpiScaleX : 1.0;
+    var safeDpiY = double.IsFinite(dpiScaleY) && dpiScaleY > 0 ? dpiScaleY : 1.0;
+    return new Rect(
+      virtualScreenPx.Left / safeDpiX,
+      virtualScreenPx.Top / safeDpiY,
+      Math.Max(1, virtualScreenPx.Width / safeDpiX),
+      Math.Max(1, virtualScreenPx.Height / safeDpiY));
+  }
+
+  private void ApplyOverlayLayout(DpiScale? explicitDpi = null)
+  {
+    if (_isSyncingOverlayBounds || _isClosed)
+    {
+      return;
+    }
+
+    _isSyncingOverlayBounds = true;
+    try
+    {
+      _virtualScreenPx = ScreenMetricsService.GetVirtualScreenBoundsPx();
+      if (IsVisible)
+      {
+        ScreenMetricsService.PositionWindowAtPixelBounds(this, _virtualScreenPx);
+      }
+
+      var dpi = explicitDpi ?? GetActiveOverlayDpiScale(_virtualScreenPx);
+      _dpiScaleX = dpi.DpiScaleX;
+      _dpiScaleY = dpi.DpiScaleY;
+
+      var boundsDip = CalculateOverlayBoundsDip(_virtualScreenPx, _dpiScaleX, _dpiScaleY);
+      Width = boundsDip.Width;
+      Height = boundsDip.Height;
+
+      if (IsVisible)
+      {
+        ScreenMetricsService.PositionWindowAtPixelBounds(this, _virtualScreenPx);
+      }
+      else
+      {
+        Left = boundsDip.Left;
+        Top = boundsDip.Top;
+      }
+
+      BackgroundImage.Source = _capturedScreen;
+      BackgroundImage.Width = boundsDip.Width;
+      BackgroundImage.Height = boundsDip.Height;
+    }
+    finally
+    {
+      _isSyncingOverlayBounds = false;
+    }
+  }
+
+  private DpiScale GetActiveOverlayDpiScale(WinRect virtualScreenPx)
+  {
+    DpiScale? renderDpi = null;
+    var source = PresentationSource.FromVisual(this);
+    if (source?.CompositionTarget is { } target)
+    {
+      var m11 = target.TransformToDevice.M11;
+      var m22 = target.TransformToDevice.M22;
+      if (double.IsFinite(m11) && m11 > 0 && double.IsFinite(m22) && m22 > 0)
+      {
+        renderDpi = new DpiScale(m11, m22);
+      }
+    }
+
+    if (renderDpi is null)
+    {
+      var windowDpi = ScreenMetricsService.GetDpiScale(this, 0, 0);
+      if (windowDpi.DpiScaleX > 0 && windowDpi.DpiScaleY > 0)
+      {
+        renderDpi = windowDpi;
+      }
+    }
+
+    var boundsDpi = ScreenMetricsService.GetDpiScaleForBounds(virtualScreenPx, _dpiScaleX, _dpiScaleY);
+    return ScreenshotOverlayWindow.ResolveOverlayDpiScale(renderDpi, boundsDpi);
+  }
+
+  private static BitmapSource CaptureAllScreensBitmapSource(WinRect virtualScreenPx)
+  {
+    return ScreenCaptureService.CaptureRegion(virtualScreenPx);
   }
 
   internal static BitmapSource ConvertToBitmapSource(System.Drawing.Bitmap bitmap)
@@ -393,6 +523,13 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
       return;
     }
 
+    if (ScreenshotOverlayWindow.ShouldTriggerOcrShortcut(e.Key, Keyboard.Modifiers, _isEditMode))
+    {
+      e.Handled = true;
+      TriggerOcrAndMaybeClose();
+      return;
+    }
+
     if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control && _isEditMode)
     {
       e.Handled = true;
@@ -644,6 +781,92 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
     PinSelection();
   }
 
+  private void BtnOcr_Click(object sender, RoutedEventArgs e)
+  {
+    TriggerOcrAndMaybeClose();
+  }
+
+  private async void TriggerOcrAndMaybeClose()
+  {
+    if (_isRunningOcr || _isClosingAction || _isClosed)
+    {
+      return;
+    }
+
+    CommitTextAnnotation();
+    var output = GetCurrentOutputImage();
+    if (output is null)
+    {
+      return;
+    }
+
+    _isRunningOcr = true;
+    BtnOcr.IsEnabled = false;
+    ShowStatus(LocalizationService.GetString("Screenshot_Status_OcrRunning", "Extracting text..."));
+
+    try
+    {
+      var text = await ScreenshotOverlayWindow.ExtractTextFromImageAsync(output, CancellationToken.None);
+      if (_isClosed)
+      {
+        return;
+      }
+
+      if (string.IsNullOrWhiteSpace(text))
+      {
+        ShowStatus(LocalizationService.GetString("Screenshot_Status_OcrEmpty", "No text detected."));
+        return;
+      }
+
+      if (!await ClipboardThread.TrySetTextAsync(text))
+      {
+        try { WpfClipboard.SetText(text); } catch { }
+      }
+
+      _isClosingAction = true;
+      ShowStatus(LocalizationService.GetString("Screenshot_Status_OcrCopied", "Text copied."));
+      await Task.Delay(450);
+      if (!_isClosed)
+      {
+        Close();
+      }
+    }
+    catch
+    {
+      if (!_isClosed)
+      {
+        ShowStatus(LocalizationService.GetString("Screenshot_Status_OcrFailed", "Text extraction failed."));
+      }
+    }
+    finally
+    {
+      _isRunningOcr = false;
+      if (!_isClosed)
+      {
+        BtnOcr.IsEnabled = true;
+      }
+    }
+  }
+
+  private void ShowStatus(string text)
+  {
+    StatusText.Text = text;
+    StatusBadge.Visibility = Visibility.Visible;
+    StatusBadge.Measure(new WpfSize(double.PositiveInfinity, double.PositiveInfinity));
+    var badgeSize = StatusBadge.DesiredSize;
+    var anchorX = _boundingRect.IsEmpty ? 20 : _boundingRect.Left;
+    var anchorY = _boundingRect.IsEmpty ? 20 : _boundingRect.Top - badgeSize.Height - 10;
+    if (anchorY < 10)
+    {
+      anchorY = _boundingRect.IsEmpty ? 20 : _boundingRect.Top + 10;
+    }
+
+    var maxLeft = Math.Max(10, ActualWidth - badgeSize.Width - 10);
+    var maxTop = Math.Max(10, ActualHeight - badgeSize.Height - 10);
+    Canvas.SetLeft(StatusBadge, Math.Clamp(anchorX, 10, maxLeft));
+    Canvas.SetTop(StatusBadge, Math.Clamp(anchorY, 10, maxTop));
+  }
+
   private void BtnCopy_Click(object sender, RoutedEventArgs e)
   {
     CopySelection();
@@ -865,6 +1088,7 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
     UpdateDarkOverlay(null);
     ToolbarContainer.Visibility = Visibility.Collapsed;
     AnnotationStyleBar.Visibility = Visibility.Collapsed;
+    StatusBadge.Visibility = Visibility.Collapsed;
     HintBorder.Visibility = Visibility.Visible;
 
     Cursor = WpfCursors.Pen;
@@ -1637,7 +1861,7 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
 
   private void RefreshDpiScale()
   {
-    var dpi = ScreenMetricsService.GetDpiScale(this, _dpiScaleX, _dpiScaleY);
+    var dpi = GetActiveOverlayDpiScale(_virtualScreenPx);
     _dpiScaleX = dpi.DpiScaleX;
     _dpiScaleY = dpi.DpiScaleY;
   }

@@ -60,7 +60,10 @@ public sealed class ScreenshotController
             onLongScreenshotRequested,
             onGifRecordingRequested,
             initialCapturedScreen),
-        (appSettings, onPinRequested) => new Windows.FreeformScreenshotWindow(appSettings, onPinRequested),
+        (appSettings, onPinRequested) => new Windows.FreeformScreenshotWindow(
+          appSettings,
+          onPinRequested,
+          initialCapturedScreen: CaptureOverlayBackground(ScreenMetricsService.GetVirtualScreenBoundsPx())),
         (appSettings, region, dpiScaleX, dpiScaleY, onPinRequested) =>
           new LongScreenshotSessionCoordinator(appSettings, region, dpiScaleX, dpiScaleY, onPinRequested),
         (appSettings, region, dpiScaleX, dpiScaleY, _) =>
@@ -357,39 +360,6 @@ public sealed class ScreenshotController
 
   private static BitmapSource CaptureOverlayBackground(WinRect bounds)
   {
-    using var bitmap = new System.Drawing.Bitmap(bounds.Width, bounds.Height);
-    using var graphics = System.Drawing.Graphics.FromImage(bitmap);
-    graphics.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size);
-    return ConvertToBitmapSource(bitmap);
-  }
-
-  private static BitmapSource ConvertToBitmapSource(System.Drawing.Bitmap bitmap)
-  {
-    const double ScreenCaptureDpi = 96.0;
-    var bitmapData = bitmap.LockBits(
-      new WinRect(0, 0, bitmap.Width, bitmap.Height),
-      System.Drawing.Imaging.ImageLockMode.ReadOnly,
-      bitmap.PixelFormat);
-
-    try
-    {
-      var bitmapSource = BitmapSource.Create(
-        bitmapData.Width,
-        bitmapData.Height,
-        ScreenCaptureDpi,
-        ScreenCaptureDpi,
-        System.Windows.Media.PixelFormats.Bgra32,
-        null,
-        bitmapData.Scan0,
-        bitmapData.Stride * bitmapData.Height,
-        bitmapData.Stride);
-
-      bitmapSource.Freeze();
-      return bitmapSource;
-    }
-    finally
-    {
-      bitmap.UnlockBits(bitmapData);
-    }
+    return ScreenCaptureService.CaptureRegion(bounds);
   }
 }

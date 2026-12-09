@@ -252,6 +252,29 @@ public sealed class FreeformScreenshotWindowTests
   }
 
   [Fact]
+  public void CalculateOverlayBoundsDip_UsesActiveWindowDpi_ForMixedDpiVirtualScreen()
+  {
+    var virtualScreenPx = new System.Drawing.Rectangle(-2560, 0, 7040, 2880);
+
+    var boundsDip = FreeformScreenshotWindow.CalculateOverlayBoundsDip(virtualScreenPx, 1.25, 1.25);
+
+    Assert.Equal(-2048.0, boundsDip.Left, precision: 6);
+    Assert.Equal(0.0, boundsDip.Top, precision: 6);
+    Assert.Equal(5632.0, boundsDip.Width, precision: 6);
+    Assert.Equal(2304.0, boundsDip.Height, precision: 6);
+  }
+
+  [Fact]
+  public void CalculateOverlayBoundsDip_FallsBackToUnitDpi_WhenDpiIsInvalid()
+  {
+    var virtualScreenPx = new System.Drawing.Rectangle(0, 0, 1920, 1080);
+
+    var boundsDip = FreeformScreenshotWindow.CalculateOverlayBoundsDip(virtualScreenPx, double.NaN, 0);
+
+    Assert.Equal(new Rect(0, 0, 1920, 1080), boundsDip);
+  }
+
+  [Fact]
   public void ConvertToBitmapSource_Uses_96Dpi_For_FreeformCapture()
   {
     using var bitmap = new System.Drawing.Bitmap(20, 10);

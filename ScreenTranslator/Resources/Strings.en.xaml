@@ -282,7 +282,7 @@ Paste history preview</sys:String>
   <sys:String x:Key="Screenshot_Status_Pinned">Pinned to screen.</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_DragToolbar">Drag toolbar</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Pin">Pin (Middle-click)</sys:String>
-  <sys:String x:Key="Screenshot_Tooltip_Ocr">Extract text (OCR)</sys:String>
+  <sys:String x:Key="Screenshot_Tooltip_Ocr">Extract text (Ctrl+Shift+C)</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Copy">Copy (Enter)</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Save">Save (Ctrl+S)</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Long">Long screenshot</sys:String>

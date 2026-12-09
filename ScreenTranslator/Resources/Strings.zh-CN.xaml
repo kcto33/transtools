@@ -282,7 +282,7 @@ Paste history preview</sys:String>
   <sys:String x:Key="Screenshot_Status_Pinned">已贴到屏幕。</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_DragToolbar">拖动工具栏</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Pin">贴图 (中键)</sys:String>
-  <sys:String x:Key="Screenshot_Tooltip_Ocr">提字（识别文字并复制）</sys:String>
+  <sys:String x:Key="Screenshot_Tooltip_Ocr">提字 (Ctrl+Shift+C)</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Copy">复制 (Enter)</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Save">保存 (Ctrl+S)</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Long">长截图</sys:String>

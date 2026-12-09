@@ -2,6 +2,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
@@ -130,6 +131,11 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
     InitializeComponent();
 
+    if (_capturedScreen is not null)
+    {
+      BackgroundImage.Source = _capturedScreen;
+    }
+
     Loaded += OnLoaded;
     MouseLeftButtonDown += OnMouseLeftButtonDown;
     MouseMove += OnMouseMove;
@@ -138,6 +144,21 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     KeyDown += OnKeyDown;
     PreviewKeyDown += OnSelectionMoveKeyChanged;
     PreviewKeyUp += OnSelectionMoveKeyChanged;
+  }
+
+  protected override void OnSourceInitialized(EventArgs e)
+  {
+    base.OnSourceInitialized(e);
+    var hwnd = new WindowInteropHelper(this).Handle;
+    if (hwnd != IntPtr.Zero)
+    {
+      var cornerPreference = NativeMethods.DWMWCP_DONOTROUND;
+      _ = NativeMethods.DwmSetWindowAttribute(
+        hwnd,
+        NativeMethods.DWMWA_WINDOW_CORNER_PREFERENCE,
+        ref cornerPreference,
+        sizeof(int));
+    }
   }
 
   private void OnLoaded(object sender, RoutedEventArgs e)
@@ -226,19 +247,10 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     }
   }
 
-  private BitmapSource? CaptureAllScreensBitmapSource()
+  private static BitmapSource? CaptureAllScreensBitmapSource()
   {
     var virtualScreenPx = ScreenMetricsService.GetVirtualScreenBoundsPx();
-    var left = virtualScreenPx.Left;
-    var top = virtualScreenPx.Top;
-    var width = virtualScreenPx.Width;
-    var height = virtualScreenPx.Height;
-
-    using var bitmap = new System.Drawing.Bitmap(width, height);
-    using var graphics = System.Drawing.Graphics.FromImage(bitmap);
-    graphics.CopyFromScreen(left, top, 0, 0, new System.Drawing.Size(width, height));
-
-    return ConvertToBitmapSource(bitmap);
+    return ScreenCaptureService.CaptureRegion(virtualScreenPx);
   }
 
   internal static bool ShouldAssignCapturedBackground(bool isClosed, BitmapSource? bitmap)
@@ -384,36 +396,6 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   internal static bool ShouldCommitTextAnnotationKey(Key key, ModifierKeys modifiers)
   {
     return key == Key.Enter && !modifiers.HasFlag(ModifierKeys.Shift);
-  }
-
-  private static BitmapSource ConvertToBitmapSource(System.Drawing.Bitmap bitmap)
-  {
-    const double ScreenCaptureDpi = 96.0;
-    var bitmapData = bitmap.LockBits(
-      new WinRect(0, 0, bitmap.Width, bitmap.Height),
-      System.Drawing.Imaging.ImageLockMode.ReadOnly,
-      bitmap.PixelFormat);
-
-    try
-    {
-      var bitmapSource = BitmapSource.Create(
-        bitmapData.Width,
-        bitmapData.Height,
-        ScreenCaptureDpi,
-        ScreenCaptureDpi,
-        PixelFormats.Bgra32,
-        null,
-        bitmapData.Scan0,
-        bitmapData.Stride * bitmapData.Height,
-        bitmapData.Stride);
-
-      bitmapSource.Freeze();
-      return bitmapSource;
-    }
-    finally
-    {
-      bitmap.UnlockBits(bitmapData);
-    }
   }
 
   private void OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -1248,6 +1230,13 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
       return;
     }
 
+    if (ShouldTriggerOcrShortcut(e.Key, Keyboard.Modifiers, _selectedRegion.Width > 0))
+    {
+      e.Handled = true;
+      TriggerOcrAndMaybeClose();
+      return;
+    }
+
     if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control && _selectedRegion.Width > 0)
     {
       e.Handled = true;
@@ -1369,7 +1358,19 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     TriggerQuickCopyAndClose();
   }
 
-  private async void BtnOcr_Click(object sender, RoutedEventArgs e)
+  internal static bool ShouldTriggerOcrShortcut(Key key, ModifierKeys modifiers, bool hasSelection)
+  {
+    return hasSelection &&
+           key == Key.C &&
+           modifiers == (ModifierKeys.Control | ModifierKeys.Shift);
+  }
+
+  private void BtnOcr_Click(object sender, RoutedEventArgs e)
+  {
+    TriggerOcrAndMaybeClose();
+  }
+
+  private async void TriggerOcrAndMaybeClose()
   {
     if (_isRunningOcr || _isClosingAction || _isClosed)
     {

@@ -34,16 +34,17 @@ Note: Selection is clamped to the monitor where you start the drag.
 3. Hold **Shift** while dragging multiple regions on one screen. Release Shift or press Enter to submit them together. For selections across windows, choose **Add selection** in the result bubble, switch windows, then press the lookup shortcut to add text or a screenshot. Click the selection count to preview the current selections and remove individual items. **Submit** looks up the remaining selections together. **Cancel** returns to the previous result.
 4. Click the short answer to expand details and sources. To ask a follow-up, hold **Ctrl+Alt+M** or the bubble's microphone button while speaking, then release to send. The expanded details show the recognized question. Use **Hold to retry** to replace it using the same selections. Click outside the bubble or switch windows to dismiss it after collecting selections.
 5. If a lookup fails, click **Retry lookup** in the error bubble to reuse the same selections and question. If speech recognition failed, the retry uses the same recording.
+6. Price and currency lookup results include inline quick currency buttons (`CNY / USD / EUR / JPY`) inside the bubble to re-convert instantly using cached same-day exchange rates without another model call.
 
 Change the shortcuts, font size, padding, and maximum width in Lookup Anything settings. A lookup keeps its selections and responses for the active session. After three consecutive requests for the same conversion currency, the app remembers it as your default.
 
 ## Paste History (Clipboard Picker)
 1) Press `Ctrl+Shift+V` or choose "Paste history" from the tray menu.
-2) A small picker appears near the cursor with recent text entries.
-3) Use `Up`/`Down` to select, `Enter` to paste, `Esc` to close.
+2) A small picker appears near the cursor with recent text and image entries (images include thumbnail previews and dimensions).
+3) Use `Up`/`Down` to select, `Enter` or click to paste, `Esc` to close.
 
 Details:
-- Only text is stored.
+- Stores both text and image entries.
 - Duplicates are removed (latest stays on top).
 - History size is configurable (1-20 items).
 
@@ -52,6 +53,7 @@ Details:
 2) Drag to select a rectangle.
 3) Use the toolbar:
    - Pin: keep the captured image on screen (always on top).
+   - OCR: extract text from the selected region directly to the clipboard.
    - Copy: copy to clipboard.
    - Save: save to file.
    - Long Screenshot: fixed-frame manual scroll stitching.
@@ -60,7 +62,9 @@ Details:
    - Cancel: close the overlay.
 
 Shortcuts in rectangle mode:
-- `Enter`: copy selection.
+- `Enter` / `Ctrl+C`: copy selection.
+- `Ctrl+Shift+C`: extract text (OCR) from selection and copy to clipboard.
+- `Ctrl+S`: save selection.
 - `Esc`: cancel.
 - Middle mouse button: pin the selection.
 - `Ctrl+Z`: undo the last annotation, or undo text edits while typing.
@@ -69,9 +73,8 @@ Shortcuts in rectangle mode:
 
 Freeform mode:
 - Hold left mouse button to draw a shape, release to finish.
-- Toolbar offers Pin / Copy / Save / Redraw / Cancel.
-- `Ctrl+Z` also undoes the last annotation.
-- Press `Esc` to cancel.
+- Toolbar offers Pin / OCR / Copy / Save / Redraw / Cancel plus annotation tools.
+- Supports `Ctrl+Z` to undo, `Ctrl+Shift+C` to extract text (OCR), `Ctrl+S` to save, and `Esc` to cancel.
 
 Pinned image window:
 - Drag to move.

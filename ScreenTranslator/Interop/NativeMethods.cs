@@ -148,6 +148,63 @@ internal static class NativeMethods
   [DllImport("gdi32.dll", SetLastError = true)]
   internal static extern bool DeleteObject(IntPtr hObject);
 
+  internal const uint SRCCOPY = 0x00CC0020;
+  internal const uint DIB_RGB_COLORS = 0;
+  internal const uint BI_RGB = 0;
+  internal const uint PAGE_READWRITE = 0x04;
+  internal static readonly IntPtr INVALID_HANDLE_VALUE = new(-1);
+
+  [DllImport("user32.dll", SetLastError = true)]
+  internal static extern IntPtr GetDC(IntPtr hWnd);
+
+  [DllImport("user32.dll", SetLastError = true)]
+  internal static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+  [DllImport("gdi32.dll", SetLastError = true)]
+  internal static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+  [DllImport("gdi32.dll", SetLastError = true)]
+  internal static extern bool DeleteDC(IntPtr hdc);
+
+  [DllImport("gdi32.dll", SetLastError = true)]
+  internal static extern IntPtr SelectObject(IntPtr hdc, IntPtr hgdiobj);
+
+  [DllImport("gdi32.dll", SetLastError = true)]
+  internal static extern bool BitBlt(
+    IntPtr hdcDest,
+    int xDest,
+    int yDest,
+    int width,
+    int height,
+    IntPtr hdcSrc,
+    int xSrc,
+    int ySrc,
+    uint rop);
+
+  [DllImport("gdi32.dll")]
+  internal static extern bool GdiFlush();
+
+  [DllImport("gdi32.dll", SetLastError = true)]
+  internal static extern IntPtr CreateDIBSection(
+    IntPtr hdc,
+    ref BITMAPINFO pbmi,
+    uint usage,
+    out IntPtr ppvBits,
+    IntPtr hSection,
+    uint offset);
+
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  internal static extern IntPtr CreateFileMapping(
+    IntPtr hFile,
+    IntPtr lpFileMappingAttributes,
+    uint flProtect,
+    uint dwMaximumSizeHigh,
+    uint dwMaximumSizeLow,
+    string? lpName);
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  internal static extern bool CloseHandle(IntPtr hObject);
+
   [DllImport("user32.dll", SetLastError = true)]
   internal static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
 
@@ -179,6 +236,8 @@ internal static class NativeMethods
   internal const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
 
   // Windows 11 (build 22000+): DWM caption color & corner preference.
+  internal const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+  internal const int DWMWCP_DONOTROUND = 1;
   internal const int DWMWA_CAPTION_COLOR = 35;
 
   [DllImport("user32.dll", SetLastError = true)]
@@ -346,5 +405,28 @@ internal static class NativeMethods
     public uint dwFlags;
     public uint time;
     public IntPtr dwExtraInfo;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  internal struct BITMAPINFOHEADER
+  {
+    public uint biSize;
+    public int biWidth;
+    public int biHeight;
+    public ushort biPlanes;
+    public ushort biBitCount;
+    public uint biCompression;
+    public uint biSizeImage;
+    public int biXPelsPerMeter;
+    public int biYPelsPerMeter;
+    public uint biClrUsed;
+    public uint biClrImportant;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  internal struct BITMAPINFO
+  {
+    public BITMAPINFOHEADER bmiHeader;
+    public uint bmiColors;
   }
 }

@@ -642,6 +642,20 @@ public sealed class ScreenshotOverlayWindowTests
       palette);
   }
 
+  [Theory]
+  [InlineData(Key.C, ModifierKeys.Control | ModifierKeys.Shift, true, true)]
+  [InlineData(Key.C, ModifierKeys.Control | ModifierKeys.Shift, false, false)]
+  [InlineData(Key.C, ModifierKeys.Control, true, false)]
+  [InlineData(Key.S, ModifierKeys.Control | ModifierKeys.Shift, true, false)]
+  public void ShouldTriggerOcrShortcut_OnlyMatchesCtrlShiftCWithSelection(
+    Key key,
+    ModifierKeys modifiers,
+    bool hasSelection,
+    bool expected)
+  {
+    Assert.Equal(expected, ScreenshotOverlayWindow.ShouldTriggerOcrShortcut(key, modifiers, hasSelection));
+  }
+
   [Fact]
   public void Freeform_And_Rectangle_Screenshot_Toolbars_Use_Same_Annotation_Color_Palette()
   {
