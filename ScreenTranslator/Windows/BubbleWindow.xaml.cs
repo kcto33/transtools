@@ -262,6 +262,7 @@ public partial class BubbleWindow : Window
     _isLoading = false;
 
     UpdateDisplayedText();
+    TranslationScrollViewer.ScrollToHome();
     SpeakButton.Visibility = string.IsNullOrWhiteSpace(_originalCopyText) ? Visibility.Collapsed : Visibility.Visible;
     UpdateRetranslateButton();
     UpdateDynamicStrip();
@@ -276,16 +277,22 @@ public partial class BubbleWindow : Window
     TryRestartAutoClose();
 
     var work = _screen.WorkingArea;
-    var maxWidth = Math.Max(220, (int)(work.Width * _bubbleSettings.MaxWidthRatio));
-    TranslationText.MaxWidth = maxWidth;
+    var dpiX = _dpi.DpiScaleX > 0 ? _dpi.DpiScaleX : 1.0;
+    var dpiY = _dpi.DpiScaleY > 0 ? _dpi.DpiScaleY : 1.0;
+    var workWidthDip = Math.Max(260, work.Width / dpiX);
+    var workHeightDip = Math.Max(200, work.Height / dpiY);
+    var maxWidthDip = Math.Max(220, Math.Min(workWidthDip - 64, workWidthDip * _bubbleSettings.MaxWidthRatio));
+    var maxHeightDip = Math.Max(140, workHeightDip * 0.68);
+    TranslationText.MaxWidth = maxWidthDip;
+    TranslationScrollViewer.MaxHeight = maxHeightDip;
 
     UpdateLayout();
 
-    var dpiX = _dpi.DpiScaleX > 0 ? _dpi.DpiScaleX : 1.0;
-    var dpiY = _dpi.DpiScaleY > 0 ? _dpi.DpiScaleY : 1.0;
+    var maxBubbleWidthPx = Math.Max(1, work.Width - 16);
+    var maxBubbleHeightPx = Math.Max(1, work.Height - 16);
     var bubbleSizePx = new System.Drawing.Size(
-      (int)Math.Ceiling(ActualWidth * dpiX),
-      (int)Math.Ceiling(ActualHeight * dpiY));
+      Math.Min(maxBubbleWidthPx, (int)Math.Ceiling(ActualWidth * dpiX)),
+      Math.Min(maxBubbleHeightPx, (int)Math.Ceiling(ActualHeight * dpiY)));
 
     if (_hwnd != IntPtr.Zero)
     {
@@ -490,7 +497,8 @@ public partial class BubbleWindow : Window
     {
       if (ReferenceEquals(current, SpeakButton) ||
           ReferenceEquals(current, DynamicStrip) ||
-          current is System.Windows.Controls.Primitives.ButtonBase)
+          current is System.Windows.Controls.Primitives.ButtonBase ||
+          current is System.Windows.Controls.Primitives.ScrollBar)
       {
         return true;
       }
@@ -514,6 +522,7 @@ public partial class BubbleWindow : Window
 
     _showingOriginal = !_showingOriginal;
     UpdateDisplayedText();
+    TranslationScrollViewer.ScrollToHome();
     ShowTransientInfo(
       LocalizationService.GetString(
         _showingOriginal ? "Bubble_ShowingOriginal" : "Bubble_ShowingTranslation",

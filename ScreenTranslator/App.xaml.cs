@@ -63,6 +63,11 @@ public partial class App : System.Windows.Application
 
     _tray = new Services.TrayService(_settings);
     _lookup = new LookupController(_settings, _clipboardHistory, _screenshotController, _tray.ShowStatus, _lookupLatency);
+    _screenshotController.SetExternalActions(
+      onTranslateImageRequested: (image, bounds) => _ = _flow.TranslateImageAsync(image, bounds),
+      onLookupImageRequested: (image, bounds) => _ = _lookup.StartWithImageAsync(image, bounds),
+      onTranslateTextRequested: (text, bounds) => _ = _flow.TranslateTextAsync(text, bounds),
+      onLookupTextRequested: (text, bounds) => _ = _lookup.StartWithTextAsync(text, bounds));
     _tray.StartSelectionRequested += async (_, _) => await _flow.StartSelectionOrTranslateSelectedTextAsync();
     _tray.StartLookupRequested += async (_, _) => await _lookup.StartAsync(preferText: false);
     _tray.ShowPasteHistoryRequested += (_, _) => _pasteHistory.ShowOrClose();

@@ -84,6 +84,10 @@ git push origin v1.0.3
 
 ## Recent Fixes
 
+- Enhanced pinned screenshot windows (`PinWindow`) with `Ctrl+Wheel` opacity adjustment (20%–100% with live percentage badge), one-click opacity reset, and right-click OCR / Translate / Lookup actions directly on pinned images.
+- Upgraded Paste History (`Ctrl+Shift+V`) with live search filtering, per-item pin-to-top and delete (`Delete` key or button), and single/total image memory caps (16 MB / 64 MB) that evict oldest unpinned images first.
+- Added collapsible text follow-up input and recent query history drawer inside Lookup Anything bubbles (`LookupBubbleWindow`).
+- Linked screenshot OCR result panels in both rectangular and freeform modes to one-click Translate and Lookup actions (respecting partial text selection).
 - Accelerated screenshot startup on multi-monitor setups by removing `AllowsTransparency` from full-screen screenshot overlays (restoring hardware acceleration) and switching to zero-copy native DIB/section capture that only `BitBlt`s active monitor regions.
 - Fixed screenshot and freeform overlay zoom/offset on mixed-DPI multi-monitor setups by aligning overlay metrics with the active native window render DPI and updating layout on `OnDpiChanged`.
 - Added OCR engine fallback when the requested Windows OCR language pack is not installed (automatically falls back to an installed Windows OCR language pack instead of failing).

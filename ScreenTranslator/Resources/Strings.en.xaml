@@ -319,9 +319,17 @@ Paste history preview</sys:String>
   <sys:String x:Key="Screenshot_OcrPanel_Copied">Copied</sys:String>
   <sys:String x:Key="Screenshot_OcrPanel_CopiedSelected">Selection copied</sys:String>
   <sys:String x:Key="Screenshot_OcrPanel_Hint">Select text to copy partially or edit directly</sys:String>
+  <sys:String x:Key="Screenshot_OcrPanel_Translate">Translate</sys:String>
+  <sys:String x:Key="Screenshot_OcrPanel_TranslateTip">Translate the extracted (or selected) text directly</sys:String>
+  <sys:String x:Key="Screenshot_OcrPanel_Lookup">Lookup</sys:String>
+  <sys:String x:Key="Screenshot_OcrPanel_LookupTip">Send the extracted (or selected) text to Lookup Anything</sys:String>
 
   <sys:String x:Key="PinMenu_Copy">Copy</sys:String>
   <sys:String x:Key="PinMenu_Save">Save...</sys:String>
+  <sys:String x:Key="PinMenu_Ocr">Extract text (OCR)</sys:String>
+  <sys:String x:Key="PinMenu_Translate">Translate image text</sys:String>
+  <sys:String x:Key="PinMenu_Lookup">Lookup this image</sys:String>
+  <sys:String x:Key="PinMenu_ResetOpacity">Reset opacity (100%)</sys:String>
   <sys:String x:Key="PinMenu_Close">Close</sys:String>
 
   <sys:String x:Key="LongScreenshot_Title">Long Screenshot</sys:String>
@@ -492,4 +500,18 @@ Paste history preview</sys:String>
   <sys:String x:Key="Access_Unavailable">The shared service is temporarily unavailable. Please try again later.</sys:String>
   <sys:String x:Key="Access_InvalidEndpoint">Enter a valid HTTPS URL for the activation service.</sys:String>
   <sys:String x:Key="Access_SaveFailed">Unable to save activation. Check that your settings file is writable.</sys:String>
+
+  <sys:String x:Key="PasteHistory_SearchPlaceholder">Search history…</sys:String>
+  <sys:String x:Key="PasteHistory_ClearSearch">Clear search</sys:String>
+  <sys:String x:Key="PasteHistory_PinItem">Pin to top</sys:String>
+  <sys:String x:Key="PasteHistory_UnpinItem">Unpin</sys:String>
+  <sys:String x:Key="PasteHistory_DeleteItem">Delete</sys:String>
+  <sys:String x:Key="PasteHistory_NoMatches">No matching history items</sys:String>
+
+  <sys:String x:Key="Lookup_AskText">Ask</sys:String>
+  <sys:String x:Key="Lookup_TextFollowUpPlaceholder">Ask a follow-up, press Enter…</sys:String>
+  <sys:String x:Key="Lookup_SendFollowUp">Send</sys:String>
+  <sys:String x:Key="Lookup_History">History</sys:String>
+  <sys:String x:Key="Lookup_HistoryTitle">Recent lookups</sys:String>
+  <sys:String x:Key="Lookup_HistoryImagesLabel">{0} screenshots</sys:String>
 </ResourceDictionary>

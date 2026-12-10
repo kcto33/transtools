@@ -20,6 +20,11 @@
         <MenuItem Header="{DynamicResource PinMenu_Copy}" Click="CopyMenuItem_Click" />
         <MenuItem Header="{DynamicResource PinMenu_Save}" Click="SaveMenuItem_Click" />
         <Separator />
+        <MenuItem x:Name="OcrMenuItem" Header="{DynamicResource PinMenu_Ocr}" Click="OcrMenuItem_Click" />
+        <MenuItem x:Name="TranslateMenuItem" Header="{DynamicResource PinMenu_Translate}" Click="TranslateMenuItem_Click" />
+        <MenuItem x:Name="LookupMenuItem" Header="{DynamicResource PinMenu_Lookup}" Click="LookupMenuItem_Click" />
+        <Separator />
+        <MenuItem x:Name="ResetOpacityMenuItem" Header="{DynamicResource PinMenu_ResetOpacity}" Click="ResetOpacityMenuItem_Click" />
         <MenuItem Header="{DynamicResource PinMenu_Close}" Click="CloseMenuItem_Click" />
       </ContextMenu>
     </Border.ContextMenu>
@@ -40,6 +45,23 @@
           </Image.LayoutTransform>
         </Image>
       </ScrollViewer>
+
+      <Border x:Name="StatusBadge"
+              HorizontalAlignment="Center"
+              VerticalAlignment="Bottom"
+              Margin="8"
+              Background="#CC111827"
+              BorderBrush="#33FFFFFF"
+              BorderThickness="1"
+              CornerRadius="8"
+              Padding="10,4"
+              IsHitTestVisible="False"
+              Visibility="Collapsed">
+        <TextBlock x:Name="StatusText"
+                   Foreground="White"
+                   FontSize="12"
+                   FontWeight="SemiBold" />
+      </Border>
 
       <Button x:Name="CloseButton"
               Content="x"

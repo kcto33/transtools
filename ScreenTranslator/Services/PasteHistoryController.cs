@@ -17,11 +17,13 @@ public sealed class PasteHistoryController : IDisposable
   private const uint VK_DOWN = 0x28;
   private const uint VK_RETURN = 0x0D;
   private const uint VK_ESCAPE = 0x1B;
+  private const uint VK_DELETE = 0x2E;
 
   private readonly SettingsService _settings;
   private readonly ClipboardHistoryService _history;
 
   private PasteHistoryWindow? _window;
+  private IntPtr _targetForegroundWindow;
   private IntPtr _keyboardHook;
   private NativeMethods.LowLevelKeyboardProc? _keyboardProc;
 
@@ -45,6 +47,7 @@ public sealed class PasteHistoryController : IDisposable
       if (entries.Count == 0)
         return;
 
+      _targetForegroundWindow = NativeMethods.GetForegroundWindow();
       _window ??= CreateWindow();
       _window.SetEntries(entries);
       _window.ShowAtCursor();
@@ -73,13 +76,49 @@ public sealed class PasteHistoryController : IDisposable
     {
       RemoveKeyboardHook();
       _window = null;
+      _targetForegroundWindow = IntPtr.Zero;
     };
     w.ItemActivated += async (_, entry) => await PasteEntryAsync(entry);
+    w.ItemPinToggleRequested += (_, entry) => TogglePinEntry(entry);
+    w.ItemDeleteRequested += (_, entry) => DeleteEntry(entry);
     return w;
+  }
+
+  private void TogglePinEntry(ClipboardHistoryEntry entry)
+  {
+    if (!_history.TogglePin(entry))
+      return;
+
+    RefreshWindowEntries();
+  }
+
+  private void DeleteEntry(ClipboardHistoryEntry entry)
+  {
+    if (!_history.RemoveEntry(entry))
+      return;
+
+    RefreshWindowEntries();
+  }
+
+  private void RefreshWindowEntries()
+  {
+    if (_window is null || !_window.IsVisible)
+      return;
+
+    var entries = _history.GetRecentEntries();
+    if (entries.Count == 0)
+    {
+      _window.Close();
+      return;
+    }
+
+    _window.SetEntries(entries);
   }
 
   private async Task PasteEntryAsync(ClipboardHistoryEntry? entry)
   {
+    var targetWindow = _targetForegroundWindow;
+    var wasSearchFocused = _window?.IsSearchBoxFocused == true;
     _window?.Close();
     if (entry is null)
       return;
@@ -87,6 +126,10 @@ public sealed class PasteHistoryController : IDisposable
     try
     {
       await _history.SetClipboardEntryAsync(entry);
+      if (wasSearchFocused && targetWindow != IntPtr.Zero)
+      {
+        NativeMethods.SetForegroundWindow(targetWindow);
+      }
       await Task.Delay(100);
       SendCtrlV();
     }
@@ -139,7 +182,29 @@ public sealed class PasteHistoryController : IDisposable
 
         if (vk == VK_ESCAPE)
         {
-          WpfApplication.Current.Dispatcher.BeginInvoke(() => _window?.Close());
+          WpfApplication.Current.Dispatcher.BeginInvoke(() =>
+          {
+            if (_window is null)
+              return;
+
+            if (_window.HasSearchQuery)
+              _window.ClearSearchQuery();
+            else
+              _window.Close();
+          });
+          return new IntPtr(1);
+        }
+
+        if (vk == VK_DELETE)
+        {
+          if (_window.IsSearchBoxFocused)
+            return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+
+          WpfApplication.Current.Dispatcher.BeginInvoke(() =>
+          {
+            if (_window?.SelectedEntry is { } selected)
+              DeleteEntry(selected);
+          });
           return new IntPtr(1);
         }
 

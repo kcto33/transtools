@@ -42,6 +42,7 @@ internal interface IScreenshotRecordingSession : IScreenshotRegionSession
 public sealed class ScreenshotController
 {
   private readonly AppSettings _settings;
+  private readonly SharedAccessService? _sharedAccess;
   private readonly List<Windows.PinWindow> _pinWindows = [];
   private readonly Func<AppSettings, BitmapSource?, Action<BitmapSource, WinRect, double, double>, Action?, Action<WinRect, double, double>?, Action<WinRect, double, double>?, IScreenshotOverlaySessionWindow> _overlayFactory;
   private readonly Func<AppSettings, Action<BitmapSource, WinRect, double, double>, IScreenshotFreeformWindow> _freeformFactory;
@@ -54,6 +55,10 @@ public sealed class ScreenshotController
   private IScreenshotRegionSession? _gifRecordingSession;
   private Task? _overlayStartTask;
   private bool _lookupSelectionActive;
+  private Action<BitmapSource, WinRect>? _onTranslateImageRequested;
+  private Action<BitmapSource, WinRect>? _onLookupImageRequested;
+  private Action<string, WinRect>? _onTranslateTextRequested;
+  private Action<string, WinRect>? _onLookupTextRequested;
 
   public ScreenshotController(AppSettings settings)
     : this(settings, sharedAccess: null)
@@ -61,28 +66,44 @@ public sealed class ScreenshotController
   }
 
   internal ScreenshotController(AppSettings settings, SharedAccessService? sharedAccess)
-    : this(
-        settings,
-        (appSettings, initialCapturedScreen, onPinRequested, onFreeformRequested, onLongScreenshotRequested, onGifRecordingRequested) =>
-          new Windows.ScreenshotOverlayWindow(
-            appSettings,
-            onPinRequested,
-            onFreeformRequested,
-            onLongScreenshotRequested,
-            onGifRecordingRequested,
-            initialCapturedScreen,
-            sharedAccess: sharedAccess),
-        (appSettings, onPinRequested) => new Windows.FreeformScreenshotWindow(
-          appSettings,
-          onPinRequested,
-          initialCapturedScreen: CaptureOverlayBackground(ScreenMetricsService.GetVirtualScreenBoundsPx()),
-          sharedAccess: sharedAccess),
-        (appSettings, region, dpiScaleX, dpiScaleY, onPinRequested) =>
-          new LongScreenshotSessionCoordinator(appSettings, region, dpiScaleX, dpiScaleY, onPinRequested),
-        (appSettings, region, dpiScaleX, dpiScaleY, _) =>
-          new GifRecordingSessionCoordinator(appSettings, region, dpiScaleX, dpiScaleY),
-        CaptureInitialOverlayBackgroundAsync)
   {
+    _settings = settings;
+    _sharedAccess = sharedAccess;
+    _overlayFactory = (appSettings, initialCapturedScreen, onPinRequested, onFreeformRequested, onLongScreenshotRequested, onGifRecordingRequested) =>
+      new Windows.ScreenshotOverlayWindow(
+        appSettings,
+        onPinRequested,
+        onFreeformRequested,
+        onLongScreenshotRequested,
+        onGifRecordingRequested,
+        initialCapturedScreen,
+        sharedAccess: sharedAccess,
+        onOcrTranslateRequested: _onTranslateTextRequested is null ? null : (text, rect) => _onTranslateTextRequested(text, rect),
+        onOcrLookupRequested: _onLookupTextRequested is null ? null : (text, rect) => _onLookupTextRequested(text, rect));
+    _freeformFactory = (appSettings, onPinRequested) => new Windows.FreeformScreenshotWindow(
+      appSettings,
+      onPinRequested,
+      initialCapturedScreen: CaptureOverlayBackground(ScreenMetricsService.GetVirtualScreenBoundsPx()),
+      sharedAccess: sharedAccess,
+      onOcrTranslateRequested: _onTranslateTextRequested is null ? null : (text, rect) => _onTranslateTextRequested(text, rect),
+      onOcrLookupRequested: _onLookupTextRequested is null ? null : (text, rect) => _onLookupTextRequested(text, rect));
+    _longScreenshotFactory = (appSettings, region, dpiScaleX, dpiScaleY, onPinRequested) =>
+      new LongScreenshotSessionCoordinator(appSettings, region, dpiScaleX, dpiScaleY, onPinRequested);
+    _gifRecordingFactory = (appSettings, region, dpiScaleX, dpiScaleY, _) =>
+      new GifRecordingSessionCoordinator(appSettings, region, dpiScaleX, dpiScaleY);
+    _overlayBackgroundCaptureAsync = CaptureInitialOverlayBackgroundAsync;
+  }
+
+  internal void SetExternalActions(
+    Action<BitmapSource, WinRect>? onTranslateImageRequested,
+    Action<BitmapSource, WinRect>? onLookupImageRequested,
+    Action<string, WinRect>? onTranslateTextRequested,
+    Action<string, WinRect>? onLookupTextRequested)
+  {
+    _onTranslateImageRequested = onTranslateImageRequested;
+    _onLookupImageRequested = onLookupImageRequested;
+    _onTranslateTextRequested = onTranslateTextRequested;
+    _onLookupTextRequested = onLookupTextRequested;
   }
 
   internal ScreenshotController(
@@ -252,6 +273,10 @@ public sealed class ScreenshotController
     WpfApplication.Current.Dispatcher.Invoke(() =>
     {
       var pinWindow = new Windows.PinWindow();
+      pinWindow.SetExternalActions(
+        _onTranslateImageRequested,
+        _onLookupImageRequested,
+        (img, ct) => Windows.ScreenshotOverlayWindow.ExtractBestTextFromImageAsync(img, _settings, _sharedAccess, ct));
       pinWindow.SetImage(image, dpiScaleX, dpiScaleY);
 
       // Position at the selection location (convert physical pixels to DIPs)

@@ -48,6 +48,8 @@ internal sealed class LookupController : IDisposable
     public string? SummaryBeforeVoice { get; set; }
   }
 
+  private const int MaxHistoryEntries = 15;
+
   private readonly SettingsService _settings;
   private readonly Func<CancellationToken, Task<string?>> _captureText;
   private readonly Func<CancellationToken, Task<IReadOnlyList<LookupScreenshot>>> _captureRegions;
@@ -56,6 +58,7 @@ internal sealed class LookupController : IDisposable
   private readonly Func<Task<bool>, Action, Action, CancellationToken, Task<byte[]?>> _recordVoice;
   private readonly Func<LookupBubbleWindow> _createBubble;
   private readonly LookupLatencyTracker? _latencyTracker;
+  private readonly List<LookupHistoryEntry> _recentHistory = [];
   private readonly CancellationTokenSource _shutdown = new();
   private Session? _session;
   private bool _selecting;
@@ -87,6 +90,8 @@ internal sealed class LookupController : IDisposable
     _latencyTracker = latencyTracker;
   }
 
+  internal IReadOnlyList<LookupHistoryEntry> GetRecentHistory() => _recentHistory.ToArray();
+
   internal async Task StartAsync(bool preferText = true)
   {
     if (_selecting || _shutdown.IsCancellationRequested)
@@ -103,9 +108,58 @@ internal sealed class LookupController : IDisposable
     if (selection is null || _shutdown.IsCancellationRequested)
       return;
 
+    await StartWithCaptureAsync(selection);
+  }
+
+  internal async Task StartWithTextAsync(string text, Rectangle? anchor = null)
+  {
+    if (string.IsNullOrWhiteSpace(text) || _selecting || _shutdown.IsCancellationRequested)
+      return;
+
+    _session?.Bubble.Close();
+    var startedAt = Stopwatch.GetTimestamp();
+    var resolvedAnchor = anchor is { Width: > 0, Height: > 0 } rect ? rect : GetCursorAnchor();
+    var selection = new LookupCapture([new LookupInput(text.Trim())], resolvedAnchor, LookupInputKind.SelectedText, startedAt);
+    await StartWithCaptureAsync(selection);
+  }
+
+  internal async Task StartWithImageAsync(BitmapSource image, Rectangle anchor)
+  {
+    if (image is null || _selecting || _shutdown.IsCancellationRequested)
+      return;
+
+    _session?.Bubble.Close();
+    var startedAt = Stopwatch.GetTimestamp();
+    var frozen = image.IsFrozen ? image : (BitmapSource)image.GetAsFrozen();
+    LookupInput encoded;
+    try
+    {
+      encoded = await Task.Run(() => EncodeImage(frozen, _shutdown.Token), _shutdown.Token);
+    }
+    catch (OperationCanceledException)
+    {
+      return;
+    }
+    catch
+    {
+      _showStatus(LocalizationService.S("Lookup_CaptureFailed"));
+      return;
+    }
+
+    if (_shutdown.IsCancellationRequested)
+      return;
+
+    var resolvedAnchor = anchor is { Width: > 0, Height: > 0 } ? anchor : GetCursorAnchor();
+    var selection = new LookupCapture([encoded], resolvedAnchor, LookupInputKind.SingleScreenshot, startedAt);
+    await StartWithCaptureAsync(selection);
+  }
+
+  private async Task StartWithCaptureAsync(LookupCapture selection)
+  {
     var popup = _createBubble();
     var session = new Session(selection, popup);
     _session = session;
+    popup.SetRecentHistory(_recentHistory.ToArray());
     popup.Closed += (_, _) => EndSession(session);
     popup.AddSelectionRequested += async (_, _) => await AddSelectionAsync(session);
     popup.SubmitSelectionsRequested += async (_, _) => await SubmitSupplementAsync(session);
@@ -115,6 +169,8 @@ internal sealed class LookupController : IDisposable
     popup.VoiceHoldStarted += async release => await StartVoiceAsync(session, _ => release, replaceQuestion: false);
     popup.VoiceRetryHoldStarted += async release => await StartVoiceAsync(session, _ => release, replaceQuestion: true);
     popup.CurrencySwitchRequested += async target => await SwitchCurrencyAsync(session, target);
+    popup.TextFollowUpRequested += async question => await SubmitTextFollowUpAsync(session, question);
+    popup.HistoryEntrySelected += entry => RestoreHistoryEntry(session, entry);
     var query = SubmitAsync(session, null, selection.InputKind, selection.StartedTimestamp);
     popup.ShowAt(selection.Anchor);
     await query;
@@ -416,6 +472,107 @@ internal sealed class LookupController : IDisposable
       _settings.Save();
   }
 
+  private Task SubmitTextFollowUpAsync(Session session, string rawQuestion)
+  {
+    var question = rawQuestion?.Trim();
+    if (string.IsNullOrWhiteSpace(question) ||
+        _selecting ||
+        !ReferenceEquals(session, _session) ||
+        session.VoiceOperation is not null ||
+        session.Draft is not null)
+    {
+      return Task.CompletedTask;
+    }
+
+    var settings = _settings.Settings.Lookup;
+    var inputs = session.Inputs.ToArray();
+    var chinese = LocalizationService.Instance.CurrentLanguage == "zh-CN";
+    var preferred = PreferredCurrency(settings);
+    var beforeFollowUp = session.LastSummary;
+    var history = session.Turns.ToList();
+    if (session.LastQuestion is { } previousQuestion && session.VoiceSummary is { } previousAnswer)
+    {
+      history.Add(new LookupTurn(previousQuestion, previousAnswer));
+      if (history.Count > 4)
+        history.RemoveAt(0);
+    }
+
+    var turns = GetVoiceContext(history, beforeFollowUp);
+    session.Turns.Clear();
+    session.Turns.AddRange(history);
+    session.SummaryBeforeVoice = beforeFollowUp;
+    session.LastQuestion = question;
+    session.VoiceSummary = null;
+    session.Bubble.SetVoiceTranscript(question);
+
+    var target = LookupCurrency.GetExplicitTarget(question) ?? preferred;
+    return RunQueryAsync(session, CreateTextRequest(session, settings, inputs, turns, question, target, chinese, learnPreference: true));
+  }
+
+  private void RestoreHistoryEntry(Session session, LookupHistoryEntry entry)
+  {
+    if (_selecting || !ReferenceEquals(session, _session) || session.VoiceOperation is not null)
+      return;
+
+    session.Request?.Cancel();
+    session.Request = null;
+    session.FailedRequest = null;
+    session.Draft = null;
+    session.Turns.Clear();
+    session.Inputs.Clear();
+    session.Inputs.AddRange(entry.Inputs);
+    session.LastQuestion = entry.Question;
+    session.LastSummary = entry.Answer.Summary;
+    session.LastAnswer = entry.Answer;
+    session.VoiceSummary = entry.Question is not null ? entry.Answer.Summary : null;
+    session.SummaryBeforeVoice = null;
+
+    session.Bubble.SetSupplementMode(null);
+    session.Bubble.SetRetryAvailable(false);
+    session.Bubble.SetQueryRunning(false);
+    session.Bubble.SetVoiceTranscript(entry.Question ?? string.Empty);
+    session.Bubble.SetAnswer(entry.Answer);
+    session.Bubble.CloseHistoryPanel();
+  }
+
+  private void RecordHistory(Session session, LookupAnswer answer)
+  {
+    if (string.IsNullOrWhiteSpace(answer.Summary) || answer.Summary == "…")
+      return;
+
+    var label = BuildInputLabel(session.Inputs);
+    var entry = new LookupHistoryEntry(
+      DateTimeOffset.Now,
+      label,
+      session.LastQuestion,
+      answer,
+      session.Inputs.ToArray());
+
+    _recentHistory.RemoveAll(existing =>
+      string.Equals(existing.Answer.Summary, entry.Answer.Summary, StringComparison.Ordinal) &&
+      string.Equals(existing.Question, entry.Question, StringComparison.Ordinal));
+    _recentHistory.Insert(0, entry);
+    if (_recentHistory.Count > MaxHistoryEntries)
+      _recentHistory.RemoveRange(MaxHistoryEntries, _recentHistory.Count - MaxHistoryEntries);
+
+    session.Bubble.SetRecentHistory(_recentHistory.ToArray());
+  }
+
+  private static string BuildInputLabel(IReadOnlyList<LookupInput> inputs)
+  {
+    var firstText = inputs.FirstOrDefault(i => !string.IsNullOrWhiteSpace(i.Text))?.Text?.Trim();
+    if (!string.IsNullOrWhiteSpace(firstText))
+    {
+      var singleLine = firstText.Replace("\r\n", " ").Replace("\n", " ").Replace("\r", " ");
+      return singleLine.Length <= 32 ? singleLine : singleLine[..29] + "...";
+    }
+
+    var imageCount = inputs.Count(i => i.Image is { Length: > 0 });
+    return imageCount > 1
+      ? string.Format(LocalizationService.S("Lookup_HistoryImagesLabel", "{0} screenshots"), imageCount)
+      : LocalizationService.S("Lookup_SelectedScreenshot", "Screenshot");
+  }
+
   private Task RetryQueryAsync(Session session)
   {
     if (_selecting || !ReferenceEquals(session, _session) || session.VoiceOperation is not null || session.Draft is not null ||
@@ -465,6 +622,7 @@ internal sealed class LookupController : IDisposable
       session.LastSummary = result.Summary;
       session.LastAnswer = result;
       lookup.Accept(result);
+      RecordHistory(session, result);
     }
     catch (OperationCanceledException) when (ct.IsCancellationRequested)
     {

@@ -11,9 +11,13 @@ namespace ScreenTranslator.Services;
 public sealed class ClipboardHistoryService : IDisposable
 {
   private const int MaxTextLength = 100_000;
+  internal const int DefaultMaxSingleImageBytes = 16 * 1024 * 1024;
+  internal const long DefaultMaxTotalImageBytes = 64L * 1024 * 1024;
 
   private readonly object _lock = new();
   private readonly List<ClipboardHistoryEntry> _recent = new();
+  private readonly int _maxSingleImageBytes;
+  private readonly long _maxTotalImageBytes;
   private int _maxItems;
   private HwndSource? _source;
   private volatile string? _suppressTextOnce;
@@ -28,9 +32,15 @@ public sealed class ClipboardHistoryService : IDisposable
   {
   }
 
-  internal ClipboardHistoryService(int maxItems, bool enableListener)
+  internal ClipboardHistoryService(
+    int maxItems,
+    bool enableListener,
+    int maxSingleImageBytes = DefaultMaxSingleImageBytes,
+    long maxTotalImageBytes = DefaultMaxTotalImageBytes)
   {
     _maxItems = Math.Clamp(maxItems, 1, 20);
+    _maxSingleImageBytes = Math.Max(1, maxSingleImageBytes);
+    _maxTotalImageBytes = Math.Max(1, maxTotalImageBytes);
     if (enableListener)
       InitializeListenerWindow();
   }
@@ -44,10 +54,7 @@ public sealed class ClipboardHistoryService : IDisposable
     lock (_lock)
     {
       _maxItems = newMax;
-      if (_recent.Count > _maxItems)
-      {
-        _recent.RemoveRange(_maxItems, _recent.Count - _maxItems);
-      }
+      EnforceLimitsLocked();
     }
   }
 
@@ -122,6 +129,96 @@ public sealed class ClipboardHistoryService : IDisposable
     }
   }
 
+  public bool TogglePin(ClipboardHistoryEntry entry)
+  {
+    ArgumentNullException.ThrowIfNull(entry);
+    var changed = false;
+    lock (_lock)
+    {
+      var index = FindEntryIndexLocked(entry);
+      if (index < 0)
+        return false;
+
+      var existing = _recent[index];
+      var updated = existing with { IsPinned = !existing.IsPinned };
+      _recent.RemoveAt(index);
+
+      if (updated.IsPinned)
+      {
+        _recent.Insert(0, updated);
+      }
+      else
+      {
+        var insertIndex = FindFirstUnpinnedIndexLocked();
+        _recent.Insert(insertIndex, updated);
+      }
+
+      EnforceLimitsLocked();
+      changed = true;
+    }
+
+    if (changed)
+      HistoryChanged?.Invoke(this, EventArgs.Empty);
+
+    return changed;
+  }
+
+  public bool RemoveEntry(ClipboardHistoryEntry entry)
+  {
+    ArgumentNullException.ThrowIfNull(entry);
+    var changed = false;
+    lock (_lock)
+    {
+      var index = FindEntryIndexLocked(entry);
+      if (index < 0)
+        return false;
+
+      _recent.RemoveAt(index);
+      changed = true;
+    }
+
+    if (changed)
+      HistoryChanged?.Invoke(this, EventArgs.Empty);
+
+    return changed;
+  }
+
+  internal static bool MatchesFilter(ClipboardHistoryEntry entry, string? query, string? imageDisplayLabel = null)
+  {
+    if (string.IsNullOrWhiteSpace(query))
+      return true;
+
+    var trimmed = query.Trim();
+    if (entry.Kind == ClipboardHistoryEntryKind.Text)
+      return !string.IsNullOrEmpty(entry.Text) && entry.Text.Contains(trimmed, StringComparison.OrdinalIgnoreCase);
+
+    if (entry.Kind == ClipboardHistoryEntryKind.Image)
+    {
+      if (!string.IsNullOrEmpty(imageDisplayLabel) &&
+          imageDisplayLabel.Contains(trimmed, StringComparison.OrdinalIgnoreCase))
+      {
+        return true;
+      }
+
+      var sizeToken = $"{entry.ImageWidth}x{entry.ImageHeight}";
+      var unicodeSizeToken = $"{entry.ImageWidth}×{entry.ImageHeight}";
+      return sizeToken.Contains(trimmed, StringComparison.OrdinalIgnoreCase) ||
+             unicodeSizeToken.Contains(trimmed, StringComparison.OrdinalIgnoreCase) ||
+             "image".Contains(trimmed, StringComparison.OrdinalIgnoreCase) ||
+             "图片".Contains(trimmed, StringComparison.OrdinalIgnoreCase);
+    }
+
+    return false;
+  }
+
+  internal long GetTotalImageBytes()
+  {
+    lock (_lock)
+    {
+      return GetTotalImageBytesLocked();
+    }
+  }
+
   internal void AddTextEntry(string text)
   {
     if (string.IsNullOrWhiteSpace(text))
@@ -130,23 +227,30 @@ public sealed class ClipboardHistoryService : IDisposable
     if (text.Length > MaxTextLength)
       text = text[..MaxTextLength];
 
-    var entry = ClipboardHistoryEntry.FromText(text);
     var changed = false;
     lock (_lock)
     {
-      if (_recent.Count > 0 &&
-          _recent[0].Kind == ClipboardHistoryEntryKind.Text &&
-          string.Equals(_recent[0].Text, text, StringComparison.Ordinal))
-      {
+      var existingIndex = _recent.FindIndex(e =>
+        e.Kind == ClipboardHistoryEntryKind.Text &&
+        string.Equals(e.Text, text, StringComparison.Ordinal));
+      var wasPinned = existingIndex >= 0 && _recent[existingIndex].IsPinned;
+      if (wasPinned && existingIndex == 0)
         return;
-      }
 
-      _recent.RemoveAll(e => e.Kind == ClipboardHistoryEntryKind.Text &&
-                             string.Equals(e.Text, text, StringComparison.Ordinal));
-      _recent.Insert(0, entry);
-      if (_recent.Count > _maxItems)
-        _recent.RemoveRange(_maxItems, _recent.Count - _maxItems);
+      var firstUnpinned = FindFirstUnpinnedIndexLocked();
+      if (!wasPinned && existingIndex == firstUnpinned && existingIndex >= 0)
+        return;
 
+      if (existingIndex >= 0)
+        _recent.RemoveAt(existingIndex);
+
+      var entry = ClipboardHistoryEntry.FromText(text, isPinned: wasPinned);
+      if (wasPinned)
+        _recent.Insert(0, entry);
+      else
+        _recent.Insert(FindFirstUnpinnedIndexLocked(), entry);
+
+      EnforceLimitsLocked();
       changed = true;
     }
 
@@ -159,29 +263,112 @@ public sealed class ClipboardHistoryService : IDisposable
     if (pngBytes is null || pngBytes.Length == 0 || width <= 0 || height <= 0)
       return;
 
+    if (pngBytes.Length > _maxSingleImageBytes || pngBytes.Length > _maxTotalImageBytes)
+      return;
+
     var hash = ComputeImageHash(pngBytes);
-    var entry = ClipboardHistoryEntry.FromImage(pngBytes, hash, width, height);
     var changed = false;
     lock (_lock)
     {
-      if (_recent.Count > 0 &&
-          _recent[0].Kind == ClipboardHistoryEntryKind.Image &&
-          string.Equals(_recent[0].ImageHash, hash, StringComparison.Ordinal))
-      {
+      var existingIndex = _recent.FindIndex(e =>
+        e.Kind == ClipboardHistoryEntryKind.Image &&
+        string.Equals(e.ImageHash, hash, StringComparison.Ordinal));
+      var wasPinned = existingIndex >= 0 && _recent[existingIndex].IsPinned;
+      if (wasPinned && existingIndex == 0)
         return;
-      }
 
-      _recent.RemoveAll(e => e.Kind == ClipboardHistoryEntryKind.Image &&
-                             string.Equals(e.ImageHash, hash, StringComparison.Ordinal));
-      _recent.Insert(0, entry);
-      if (_recent.Count > _maxItems)
-        _recent.RemoveRange(_maxItems, _recent.Count - _maxItems);
+      var firstUnpinned = FindFirstUnpinnedIndexLocked();
+      if (!wasPinned && existingIndex == firstUnpinned && existingIndex >= 0)
+        return;
 
+      if (existingIndex >= 0)
+        _recent.RemoveAt(existingIndex);
+
+      var entry = ClipboardHistoryEntry.FromImage(pngBytes, hash, width, height, isPinned: wasPinned);
+      if (wasPinned)
+        _recent.Insert(0, entry);
+      else
+        _recent.Insert(FindFirstUnpinnedIndexLocked(), entry);
+
+      EnforceLimitsLocked();
       changed = true;
     }
 
     if (changed)
       HistoryChanged?.Invoke(this, EventArgs.Empty);
+  }
+
+  private int FindEntryIndexLocked(ClipboardHistoryEntry target)
+  {
+    for (var i = 0; i < _recent.Count; i++)
+    {
+      var candidate = _recent[i];
+      if (candidate.Kind != target.Kind)
+        continue;
+
+      if (candidate.Kind == ClipboardHistoryEntryKind.Text &&
+          string.Equals(candidate.Text, target.Text, StringComparison.Ordinal))
+      {
+        return i;
+      }
+
+      if (candidate.Kind == ClipboardHistoryEntryKind.Image &&
+          string.Equals(candidate.ImageHash, target.ImageHash, StringComparison.Ordinal))
+      {
+        return i;
+      }
+    }
+
+    return -1;
+  }
+
+  private int FindFirstUnpinnedIndexLocked()
+  {
+    for (var i = 0; i < _recent.Count; i++)
+    {
+      if (!_recent[i].IsPinned)
+        return i;
+    }
+
+    return _recent.Count;
+  }
+
+  private long GetTotalImageBytesLocked()
+  {
+    long total = 0;
+    foreach (var item in _recent)
+    {
+      if (item.Kind == ClipboardHistoryEntryKind.Image && item.ImagePngBytes is { Length: > 0 } bytes)
+        total += bytes.Length;
+    }
+
+    return total;
+  }
+
+  private void EnforceLimitsLocked()
+  {
+    // 1. Keep pinned items protected first; trim oldest unpinned entries beyond _maxItems.
+    while (_recent.Count > _maxItems)
+    {
+      var removeIndex = _recent.FindLastIndex(e => !e.IsPinned);
+      if (removeIndex < 0)
+        removeIndex = _recent.Count - 1;
+
+      _recent.RemoveAt(removeIndex);
+    }
+
+    // 2. Enforce total image memory budget, evicting oldest unpinned images first.
+    while (GetTotalImageBytesLocked() > _maxTotalImageBytes)
+    {
+      var removeIndex = _recent.FindLastIndex(e => !e.IsPinned && e.Kind == ClipboardHistoryEntryKind.Image);
+      if (removeIndex < 0)
+        removeIndex = _recent.FindLastIndex(e => e.Kind == ClipboardHistoryEntryKind.Image);
+
+      if (removeIndex < 0)
+        break;
+
+      _recent.RemoveAt(removeIndex);
+    }
   }
 
   internal static string ComputeImageHash(byte[] bytes) =>

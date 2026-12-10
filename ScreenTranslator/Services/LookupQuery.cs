@@ -24,6 +24,13 @@ internal sealed record LookupAnswer(
 
 internal sealed record LookupVoiceAnswer(string? Transcript, LookupAnswer? Answer);
 
+internal sealed record LookupHistoryEntry(
+  DateTimeOffset Timestamp,
+  string InputLabel,
+  string? Question,
+  LookupAnswer Answer,
+  IReadOnlyList<LookupInput> Inputs);
+
 internal sealed class LookupException(string messageKey) : Exception(messageKey)
 {
   public string MessageKey { get; } = messageKey;

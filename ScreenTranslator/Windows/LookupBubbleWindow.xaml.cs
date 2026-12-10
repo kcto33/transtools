@@ -79,6 +79,8 @@ public sealed partial class LookupBubbleWindow : Window
   private bool _recording;
   private bool _voiceEqRunning;
   private bool _copiedFeedback;
+  private bool _textFollowUpExpanded;
+  private bool _historyExpanded;
   private int _voiceMouseKey;
   private string _voiceTranscript = string.Empty;
   private string? _voiceStatus;
@@ -86,6 +88,7 @@ public sealed partial class LookupBubbleWindow : Window
   private TaskCompletionSource<bool>? _voiceHold;
   private LookupAnswer _answer = new("…");
   private IReadOnlyList<LookupInput> _supplementSelections = [];
+  private IReadOnlyList<LookupHistoryEntry> _recentHistory = [];
   private Dictionary<LookupInput, SelectionPreviewRow> _selectionPreviewRows = new(ReferenceEqualityComparer.Instance);
 
   internal event EventHandler? AddSelectionRequested;
@@ -96,6 +99,8 @@ public sealed partial class LookupBubbleWindow : Window
   internal event Action<Task<bool>>? VoiceHoldStarted;
   internal event Action<Task<bool>>? VoiceRetryHoldStarted;
   internal event Action<string>? CurrencySwitchRequested;
+  internal event Action<string>? TextFollowUpRequested;
+  internal event Action<LookupHistoryEntry>? HistoryEntrySelected;
 
   internal LookupBubbleWindow(LookupSettings settings, BubbleSettings? appearance, Func<IntPtr>? getForegroundWindow = null)
   {
@@ -273,6 +278,71 @@ public sealed partial class LookupBubbleWindow : Window
     Refresh();
   }
 
+  internal void SetRecentHistory(IReadOnlyList<LookupHistoryEntry> history)
+  {
+    _recentHistory = history ?? [];
+    HistoryList.ItemsSource = _recentHistory.Select(entry =>
+    {
+      var header = string.IsNullOrWhiteSpace(entry.Question)
+        ? entry.InputLabel
+        : $"{entry.InputLabel} · {entry.Question}";
+      return new HistoryDisplayRow(entry, header, entry.Answer.Summary, entry.Timestamp.ToLocalTime().ToString("HH:mm"));
+    }).ToArray();
+    if (_recentHistory.Count == 0)
+      _historyExpanded = false;
+    Refresh();
+  }
+
+  internal void CloseHistoryPanel()
+  {
+    if (!_historyExpanded)
+      return;
+    _historyExpanded = false;
+    Refresh();
+  }
+
+  internal void OpenTextFollowUp()
+  {
+    if (_supplementing || _selecting)
+      return;
+
+    _textFollowUpExpanded = true;
+    _historyExpanded = false;
+    SetNoActivateStyle(enableNoActivate: false);
+    Refresh();
+    if (IsVisible)
+    {
+      Activate();
+      FollowUpTextBox.Focus();
+      FollowUpTextBox.CaretIndex = FollowUpTextBox.Text.Length;
+    }
+  }
+
+  internal void CloseTextFollowUp()
+  {
+    if (!_textFollowUpExpanded)
+      return;
+
+    _textFollowUpExpanded = false;
+    SetNoActivateStyle(enableNoActivate: true);
+    Refresh();
+  }
+
+  private void SetNoActivateStyle(bool enableNoActivate)
+  {
+    if (_hwnd == IntPtr.Zero)
+      return;
+
+    var style = NativeMethods.GetWindowLong(_hwnd, NativeMethods.GWL_EXSTYLE);
+    style |= NativeMethods.WS_EX_TOOLWINDOW;
+    if (enableNoActivate)
+      style |= NativeMethods.WS_EX_NOACTIVATE;
+    else
+      style &= ~NativeMethods.WS_EX_NOACTIVATE;
+
+    NativeMethods.SetWindowLong(_hwnd, NativeMethods.GWL_EXSTYLE, style);
+  }
+
   protected override void OnSourceInitialized(EventArgs e)
   {
     base.OnSourceInitialized(e);
@@ -433,11 +503,20 @@ public sealed partial class LookupBubbleWindow : Window
     var showRetry = _retryAvailable && !_supplementing;
     RetryLookupButton.Visibility = showRetry ? Visibility.Visible : Visibility.Collapsed;
     RetryLookupButton.IsEnabled = showRetry && !_queryRunning && !_selecting && _voiceStatus is null && _voiceHold is null;
-    var showOtherActions = _supplementing || _hoverVisible || showingDetails || _voiceStatus is not null || _voiceHold is not null;
+    var showOtherActions = _supplementing || _hoverVisible || showingDetails || _voiceStatus is not null || _voiceHold is not null || _textFollowUpExpanded || _historyExpanded;
     Actions.Visibility = showRetry || showOtherActions ? Visibility.Visible : Visibility.Collapsed;
     var compactRetry = showRetry && !showOtherActions;
     AddSelectionButton.Visibility = compactRetry ? Visibility.Collapsed : Visibility.Visible;
     AddSelectionButton.IsEnabled = !_selecting && _voiceStatus is null && _voiceHold is null;
+    var canAskText = !_supplementing && !_selecting && !_queryRunning && _voiceStatus is null && _voiceHold is null;
+    AskTextButton.Visibility = _supplementing || compactRetry ? Visibility.Collapsed : Visibility.Visible;
+    AskTextButton.IsEnabled = canAskText;
+    HistoryButton.Visibility = _supplementing || compactRetry || _recentHistory.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+    HistoryButton.IsEnabled = !_selecting && _voiceStatus is null && _voiceHold is null;
+    HistoryPanel.Visibility = !_supplementing && _historyExpanded && _recentHistory.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    FollowUpRow.Visibility = !_supplementing && _textFollowUpExpanded ? Visibility.Visible : Visibility.Collapsed;
+    FollowUpPlaceholder.Visibility = string.IsNullOrEmpty(FollowUpTextBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+    FollowUpSendButton.IsEnabled = canAskText && !string.IsNullOrWhiteSpace(FollowUpTextBox.Text);
     CopyAnswerButton.Visibility = _supplementing || compactRetry || _queryRunning ? Visibility.Collapsed : Visibility.Visible;
     CopyAnswerButton.IsEnabled = !string.IsNullOrWhiteSpace(_answer.Summary);
     UpdateCopyAnswerButton();
@@ -465,7 +544,7 @@ public sealed partial class LookupBubbleWindow : Window
 
     _dismissTimer.Stop();
     if (IsVisible && !_supplementing && !_hoverVisible && !showingDetails && !_queryRunning && !_selecting &&
-        !_isDragging && _voiceStatus is null && _voiceHold is null)
+        !_isDragging && !_textFollowUpExpanded && !_historyExpanded && _voiceStatus is null && _voiceHold is null)
       _dismissTimer.Start();
   }
 
@@ -486,7 +565,7 @@ public sealed partial class LookupBubbleWindow : Window
     if (size.Width < 1 || size.Height < 1)
       return;
 
-    var keepAnchor = !reanchor && _placed && (_userDragged || _supplementing || _hoverVisible || _expanded || _voiceStatus is not null);
+    var keepAnchor = !reanchor && _placed && (_userDragged || _supplementing || _hoverVisible || _expanded || _textFollowUpExpanded || _historyExpanded || _voiceStatus is not null);
     var position = keepAnchor
       ? ClampToWorkingArea(hasRect ? currentRect.Left : _placedPos.X, hasRect ? currentRect.Top : _placedPos.Y, size, work)
       : BubblePlacementService.Place(_anchor, size, work);
@@ -626,7 +705,7 @@ public sealed partial class LookupBubbleWindow : Window
     var current = source;
     while (current is not null && !ReferenceEquals(current, this))
     {
-      if (current is System.Windows.Controls.Primitives.ScrollBar)
+      if (current is System.Windows.Controls.Primitives.ScrollBar or System.Windows.Controls.Primitives.TextBoxBase)
         return true;
 
       if (current is System.Windows.Controls.Primitives.ButtonBase button && !ReferenceEquals(button, SummaryButton))
@@ -730,7 +809,73 @@ public sealed partial class LookupBubbleWindow : Window
       RetryRequested?.Invoke(this, EventArgs.Empty);
   }
 
-  private void AddSelection_Click(object sender, RoutedEventArgs e) => AddSelectionRequested?.Invoke(this, EventArgs.Empty);
+  private void AddSelection_Click(object sender, RoutedEventArgs e)
+  {
+    CloseTextFollowUp();
+    _historyExpanded = false;
+    AddSelectionRequested?.Invoke(this, EventArgs.Empty);
+  }
+
+  private void AskText_Click(object sender, RoutedEventArgs e)
+  {
+    if (_textFollowUpExpanded)
+      CloseTextFollowUp();
+    else
+      OpenTextFollowUp();
+  }
+
+  private void ToggleHistory_Click(object sender, RoutedEventArgs e)
+  {
+    if (_recentHistory.Count == 0 || _supplementing)
+      return;
+
+    _historyExpanded = !_historyExpanded;
+    if (_historyExpanded)
+      CloseTextFollowUp();
+    Refresh();
+  }
+
+  private void HistoryItem_Click(object sender, RoutedEventArgs e)
+  {
+    if (sender is WpfButton { Tag: LookupHistoryEntry entry })
+      HistoryEntrySelected?.Invoke(entry);
+  }
+
+  private void FollowUpTextBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+  {
+    FollowUpPlaceholder.Visibility = string.IsNullOrEmpty(FollowUpTextBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+    FollowUpSendButton.IsEnabled = !_queryRunning && !_selecting && !string.IsNullOrWhiteSpace(FollowUpTextBox.Text);
+  }
+
+  private void FollowUpTextBox_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+  {
+    if (e.Key == System.Windows.Input.Key.Enter)
+    {
+      SubmitTextFollowUp();
+      e.Handled = true;
+    }
+    else if (e.Key == System.Windows.Input.Key.Escape)
+    {
+      CloseTextFollowUp();
+      e.Handled = true;
+    }
+  }
+
+  private void FollowUpSend_Click(object sender, RoutedEventArgs e)
+  {
+    SubmitTextFollowUp();
+  }
+
+  internal void SubmitTextFollowUp()
+  {
+    var text = FollowUpTextBox.Text?.Trim();
+    if (string.IsNullOrWhiteSpace(text) || _queryRunning || _selecting)
+      return;
+
+    FollowUpTextBox.Text = string.Empty;
+    CloseTextFollowUp();
+    TextFollowUpRequested?.Invoke(text);
+  }
 
   private void SubmitSelections_Click(object sender, RoutedEventArgs e) => SubmitSelectionsRequested?.Invoke(this, EventArgs.Empty);
 
@@ -959,4 +1104,5 @@ public sealed partial class LookupBubbleWindow : Window
 
   private sealed record SelectionPreviewRow(LookupInput Input, BitmapSource? Thumbnail, string? Text);
   private sealed record CurrencySwitchChip(string Code, string Label, WpfBrush Background, WpfBrush Foreground, bool IsInteractive);
+  private sealed record HistoryDisplayRow(LookupHistoryEntry Entry, string HeaderLabel, string SummaryPreview, string TimeLabel);
 }

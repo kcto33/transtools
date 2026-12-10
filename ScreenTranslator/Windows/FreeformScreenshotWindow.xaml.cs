@@ -50,6 +50,8 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
   private readonly AppSettings _settings;
   private readonly SharedAccessService? _sharedAccess;
   private readonly Action<BitmapSource, WinRect, double, double> _onPinRequested;
+  private readonly Action<string, WinRect>? _onOcrTranslateRequested;
+  private readonly Action<string, WinRect>? _onOcrLookupRequested;
 
   private readonly List<WpfPoint> _pathPoints = new();
   private readonly List<WpfPoint> _annotationPoints = new();
@@ -96,12 +98,16 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
     AppSettings settings,
     Action<BitmapSource, WinRect, double, double> onPinRequested,
     BitmapSource? initialCapturedScreen,
-    SharedAccessService? sharedAccess)
+    SharedAccessService? sharedAccess,
+    Action<string, WinRect>? onOcrTranslateRequested = null,
+    Action<string, WinRect>? onOcrLookupRequested = null)
   {
     _settings = settings;
     _sharedAccess = sharedAccess;
     _useAiOcr = !RapidOcrModelManager.Default.IsReady && QwenLookupClient.CanUseVisionOcr(settings, sharedAccess);
     _onPinRequested = onPinRequested;
+    _onOcrTranslateRequested = onOcrTranslateRequested;
+    _onOcrLookupRequested = onOcrLookupRequested;
     _capturedScreen = initialCapturedScreen;
     InitializeComponent();
 
@@ -1214,11 +1220,51 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
     OcrPlaceholderText.Visibility = Visibility.Collapsed;
   }
 
+  private void BtnOcrTranslate_Click(object sender, RoutedEventArgs e)
+  {
+    if (_isRunningOcr || _onOcrTranslateRequested is null)
+    {
+      return;
+    }
+
+    var text = ScreenshotOverlayWindow.GetActiveOcrActionText(OcrResultTextBox.Text, OcrResultTextBox.SelectedText);
+    if (string.IsNullOrWhiteSpace(text))
+    {
+      return;
+    }
+
+    var region = GetPhysicalBoundingRect();
+    Close();
+    _onOcrTranslateRequested(text, region);
+  }
+
+  private void BtnOcrLookup_Click(object sender, RoutedEventArgs e)
+  {
+    if (_isRunningOcr || _onOcrLookupRequested is null)
+    {
+      return;
+    }
+
+    var text = ScreenshotOverlayWindow.GetActiveOcrActionText(OcrResultTextBox.Text, OcrResultTextBox.SelectedText);
+    if (string.IsNullOrWhiteSpace(text))
+    {
+      return;
+    }
+
+    var region = GetPhysicalBoundingRect();
+    Close();
+    _onOcrLookupRequested(text, region);
+  }
+
   private void UpdateOcrCopyButtonState()
   {
     var hasText = !string.IsNullOrWhiteSpace(OcrResultTextBox.Text);
     var hasSelection = OcrResultTextBox.SelectionLength > 0;
     BtnOcrCopy.IsEnabled = hasText && !_isRunningOcr;
+    BtnOcrTranslate.Visibility = _onOcrTranslateRequested is not null ? Visibility.Visible : Visibility.Collapsed;
+    BtnOcrTranslate.IsEnabled = hasText && !_isRunningOcr;
+    BtnOcrLookup.Visibility = _onOcrLookupRequested is not null ? Visibility.Visible : Visibility.Collapsed;
+    BtnOcrLookup.IsEnabled = hasText && !_isRunningOcr;
     BtnOcrCopyText.Text = hasSelection
       ? LocalizationService.GetString("Screenshot_OcrPanel_CopySelected", "Copy selected")
       : LocalizationService.GetString("Screenshot_OcrPanel_CopyAll", "Copy all");

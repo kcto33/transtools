@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Windows;
 using System.Windows.Forms;
+using System.Windows.Media.Imaging;
 using ScreenTranslator.Interop;
 using ScreenTranslator.Windows;
 
@@ -297,7 +298,65 @@ public sealed class SelectionFlowController
     }
   }
 
-  private async Task ShowSelectedTextTranslationAsync(string text, CancellationToken externalCt)
+  public Task TranslateTextAsync(string text, Rectangle? anchorRectPx = null)
+  {
+    return ShowTextTranslationAsync(text, anchorRectPx, CancellationToken.None);
+  }
+
+  public async Task TranslateImageAsync(BitmapSource image, Rectangle anchorRectPx)
+  {
+    if (image is null)
+      return;
+
+    CancelInFlight();
+    _cts = new CancellationTokenSource();
+    var ct = _cts.Token;
+
+    var screen = Screen.FromRectangle(anchorRectPx);
+    _bubble?.Close();
+    _bubble = new BubbleWindow(screen, _settings.Settings.Bubble, RetranslateBubbleTextAsync);
+    _bubble.ShowPlaceholder(anchorRectPx);
+    var bubble = _bubble;
+
+    var text = string.Empty;
+    try
+    {
+      text = await ScreenshotOverlayWindow.ExtractBestTextFromImageAsync(image, _settings.Settings, _settings.SharedAccess, ct);
+      if (string.IsNullOrWhiteSpace(text))
+      {
+        if (!ct.IsCancellationRequested && bubble.IsVisible)
+        {
+          var emptyMessage = LocalizationService.GetString("Screenshot_Status_OcrEmpty", "No text detected.");
+          bubble.SetTranslation(anchorRectPx, emptyMessage, string.Empty, emptyMessage, _settings.Settings.DefaultFrom);
+        }
+        return;
+      }
+
+      var translated = await _translation.TranslateAsync(text, _settings.Settings.DefaultFrom, _settings.Settings.DefaultTo, ct);
+      if (!ct.IsCancellationRequested && bubble.IsVisible)
+        bubble.SetTranslation(anchorRectPx, translated, text, sourceLanguage: _settings.Settings.DefaultFrom, targetLanguage: _settings.Settings.DefaultTo);
+    }
+    catch (OperationCanceledException)
+    {
+      // ignore
+    }
+    catch (Exception ex)
+    {
+      if (!ct.IsCancellationRequested && bubble.IsVisible)
+      {
+        var fullMessage = $"(failed) {ex.Message}";
+        var displayMessage = fullMessage.Length <= 400 ? fullMessage : fullMessage[..400] + "...";
+        bubble.SetTranslation(anchorRectPx, displayMessage, text, fullMessage, _settings.Settings.DefaultFrom);
+      }
+    }
+  }
+
+  private Task ShowSelectedTextTranslationAsync(string text, CancellationToken externalCt)
+  {
+    return ShowTextTranslationAsync(text, anchorRectPx: null, externalCt);
+  }
+
+  private async Task ShowTextTranslationAsync(string text, Rectangle? anchorRectPx, CancellationToken externalCt)
   {
     if (string.IsNullOrWhiteSpace(text))
       return;
@@ -306,11 +365,21 @@ public sealed class SelectionFlowController
     _cts = CancellationTokenSource.CreateLinkedTokenSource(externalCt);
     var ct = _cts.Token;
 
-    if (!NativeMethods.GetCursorPos(out var p))
-      return;
+    Screen screen;
+    Rectangle anchorRect;
+    if (anchorRectPx is { Width: > 0, Height: > 0 } explicitAnchor)
+    {
+      screen = Screen.FromRectangle(explicitAnchor);
+      anchorRect = explicitAnchor;
+    }
+    else
+    {
+      if (!NativeMethods.GetCursorPos(out var p))
+        return;
 
-    var screen = Screen.FromPoint(new System.Drawing.Point(p.X, p.Y));
-    var anchorRect = CreateCursorAnchor(screen, p);
+      screen = Screen.FromPoint(new System.Drawing.Point(p.X, p.Y));
+      anchorRect = CreateCursorAnchor(screen, p);
+    }
 
     _bubble?.Close();
     _bubble = new BubbleWindow(screen, _settings.Settings.Bubble, RetranslateBubbleTextAsync);

@@ -9,6 +9,7 @@ using System.Windows.Threading;
 using ScreenTranslator.Interop;
 using ScreenTranslator.Services;
 
+using WinRect = System.Drawing.Rectangle;
 using WpfClipboard = System.Windows.Clipboard;
 using WpfSaveFileDialog = Microsoft.Win32.SaveFileDialog;
 using WpfButton = System.Windows.Controls.Button;
@@ -27,7 +28,10 @@ public partial class PinWindow : Window
   private const double ChromeSizeDip = 4;
   private const double MinZoom = 0.05;
   private const double MaxZoom = 100.0;
+  internal const double MinWindowOpacity = 0.20;
+  private const double OpacityStep = 0.05;
 
+  private readonly DispatcherTimer _statusBadgeTimer;
   private IntPtr _hwnd;
   private System.Windows.Point _dragStart;
   private bool _isDragging;
@@ -41,10 +45,22 @@ public partial class PinWindow : Window
   private double _nativeContentHeightDip;
   private double _zoom = 1.0;
   private double _fitZoom = 1.0;
+  private bool _isRunningOcr;
+  private bool _isClosed;
+  private Action<BitmapSource, WinRect>? _onTranslateRequested;
+  private Action<BitmapSource, WinRect>? _onLookupRequested;
+  private Func<BitmapSource, CancellationToken, Task<string>>? _ocrImageAsync;
 
   public PinWindow()
   {
     InitializeComponent();
+
+    _statusBadgeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1100) };
+    _statusBadgeTimer.Tick += (_, _) =>
+    {
+      _statusBadgeTimer.Stop();
+      StatusBadge.Visibility = Visibility.Collapsed;
+    };
 
     MouseLeftButtonDown += OnMouseLeftButtonDown;
     MouseLeftButtonUp += OnMouseLeftButtonUp;
@@ -60,6 +76,37 @@ public partial class PinWindow : Window
     MouseWheel += OnMouseWheel;
     KeyDown += OnKeyDown;
     LostMouseCapture += OnLostMouseCapture;
+    UpdateExternalActionMenuState();
+  }
+
+  internal void SetExternalActions(
+    Action<BitmapSource, WinRect>? onTranslateRequested,
+    Action<BitmapSource, WinRect>? onLookupRequested,
+    Func<BitmapSource, CancellationToken, Task<string>>? ocrImageAsync = null)
+  {
+    _onTranslateRequested = onTranslateRequested;
+    _onLookupRequested = onLookupRequested;
+    _ocrImageAsync = ocrImageAsync;
+    UpdateExternalActionMenuState();
+  }
+
+  protected override void OnClosed(EventArgs e)
+  {
+    _isClosed = true;
+    _statusBadgeTimer.Stop();
+    base.OnClosed(e);
+  }
+
+  internal static double AdjustOpacity(double currentOpacity, int wheelDelta)
+  {
+    var safeCurrent = double.IsFinite(currentOpacity) ? Math.Clamp(currentOpacity, MinWindowOpacity, 1.0) : 1.0;
+    if (wheelDelta == 0)
+    {
+      return safeCurrent;
+    }
+
+    var delta = wheelDelta > 0 ? OpacityStep : -OpacityStep;
+    return Math.Round(Math.Clamp(safeCurrent + delta, MinWindowOpacity, 1.0), 2, MidpointRounding.AwayFromZero);
   }
 
   private void OnKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
@@ -142,6 +189,15 @@ public partial class PinWindow : Window
   {
     if (_imageSource is null)
     {
+      return;
+    }
+
+    if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
+    {
+      var nextOpacity = AdjustOpacity(Opacity, e.Delta);
+      Opacity = nextOpacity;
+      ShowStatusBadge($"{(int)Math.Round(nextOpacity * 100)}%");
+      e.Handled = true;
       return;
     }
 
@@ -240,6 +296,115 @@ public partial class PinWindow : Window
         // Save failed.
       }
     }
+  }
+
+  private async void OcrMenuItem_Click(object sender, RoutedEventArgs e)
+  {
+    if (_imageSource is null || _isRunningOcr || _isClosed)
+    {
+      return;
+    }
+
+    _isRunningOcr = true;
+    OcrMenuItem.IsEnabled = false;
+    ShowStatusBadge(LocalizationService.GetString("Screenshot_Status_OcrRunning", "Extracting text..."), autoHide: false);
+
+    try
+    {
+      var text = _ocrImageAsync is not null
+        ? await _ocrImageAsync(_imageSource, CancellationToken.None)
+        : await ScreenshotOverlayWindow.ExtractTextFromImageAsync(_imageSource, CancellationToken.None);
+      if (_isClosed)
+      {
+        return;
+      }
+
+      if (string.IsNullOrWhiteSpace(text))
+      {
+        ShowStatusBadge(LocalizationService.GetString("Screenshot_Status_OcrEmpty", "No text detected."));
+        return;
+      }
+
+      if (!await ClipboardThread.TrySetTextAsync(text))
+      {
+        try { WpfClipboard.SetText(text); } catch { }
+      }
+
+      ShowStatusBadge(LocalizationService.GetString("Screenshot_Status_OcrCopied", "Text extracted and copied."));
+    }
+    catch
+    {
+      if (!_isClosed)
+      {
+        ShowStatusBadge(LocalizationService.GetString("Screenshot_Status_OcrFailed", "Text extraction failed."));
+      }
+    }
+    finally
+    {
+      _isRunningOcr = false;
+      if (!_isClosed)
+      {
+        OcrMenuItem.IsEnabled = true;
+      }
+    }
+  }
+
+  private void TranslateMenuItem_Click(object sender, RoutedEventArgs e)
+  {
+    if (_imageSource is null || _onTranslateRequested is null)
+    {
+      return;
+    }
+
+    _onTranslateRequested(_imageSource, GetWindowBoundsPx());
+  }
+
+  private void LookupMenuItem_Click(object sender, RoutedEventArgs e)
+  {
+    if (_imageSource is null || _onLookupRequested is null)
+    {
+      return;
+    }
+
+    _onLookupRequested(_imageSource, GetWindowBoundsPx());
+  }
+
+  private void ResetOpacityMenuItem_Click(object sender, RoutedEventArgs e)
+  {
+    Opacity = 1.0;
+    ShowStatusBadge("100%");
+  }
+
+  private void UpdateExternalActionMenuState()
+  {
+    TranslateMenuItem.Visibility = _onTranslateRequested is not null ? Visibility.Visible : Visibility.Collapsed;
+    LookupMenuItem.Visibility = _onLookupRequested is not null ? Visibility.Visible : Visibility.Collapsed;
+  }
+
+  private void ShowStatusBadge(string text, bool autoHide = true)
+  {
+    StatusText.Text = text;
+    StatusBadge.Visibility = Visibility.Visible;
+    _statusBadgeTimer.Stop();
+    if (autoHide)
+    {
+      _statusBadgeTimer.Start();
+    }
+  }
+
+  private WinRect GetWindowBoundsPx()
+  {
+    if (_hwnd != IntPtr.Zero && NativeMethods.GetWindowRect(_hwnd, out var rect))
+    {
+      return new WinRect(rect.Left, rect.Top, Math.Max(1, rect.Right - rect.Left), Math.Max(1, rect.Bottom - rect.Top));
+    }
+
+    var dpi = ScreenMetricsService.GetDpiScale(this);
+    return new WinRect(
+      (int)Math.Round(Left * dpi.DpiScaleX),
+      (int)Math.Round(Top * dpi.DpiScaleY),
+      Math.Max(1, (int)Math.Round(ActualWidth * dpi.DpiScaleX)),
+      Math.Max(1, (int)Math.Round(ActualHeight * dpi.DpiScaleY)));
   }
 
   private void CloseMenuItem_Click(object sender, RoutedEventArgs e)

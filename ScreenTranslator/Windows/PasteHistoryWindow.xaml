@@ -14,6 +14,32 @@
         SnapsToDevicePixels="True"
         TextOptions.TextFormattingMode="Display">
   <Window.Resources>
+    <Style x:Key="RowActionButton" TargetType="Button">
+      <Setter Property="Width" Value="22" />
+      <Setter Property="Height" Value="22" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Focusable" Value="False" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="BtnBg" Background="{TemplateBinding Background}" CornerRadius="5">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="BtnBg" Property="Background" Value="#1E808080" />
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="BtnBg" Property="Background" Value="#30808080" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style TargetType="ListBox">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
@@ -29,12 +55,12 @@
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="ListBoxItem">
-            <Border x:Name="ItemChrome" Background="Transparent" CornerRadius="4" Padding="{TemplateBinding Padding}">
+            <Border x:Name="ItemChrome" Background="Transparent" CornerRadius="5" Padding="{TemplateBinding Padding}">
               <ContentPresenter />
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsSelected" Value="True">
-                <Setter TargetName="ItemChrome" Property="Background" Value="#14000000" />
+                <Setter TargetName="ItemChrome" Property="Background" Value="#16000000" />
               </Trigger>
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="ItemChrome" Property="Background" Value="#0E000000" />
@@ -52,38 +78,133 @@
           BorderThickness="1"
           BorderBrush="#22000000"
           Padding="10">
-    <ListBox x:Name="ItemsList"
-             MinWidth="220"
-             MaxHeight="420"
-             PreviewMouseLeftButtonUp="ItemsList_PreviewMouseLeftButtonUp">
-      <ListBox.ItemTemplate>
-        <DataTemplate>
-          <Grid>
-            <TextBlock Text="{Binding Preview}"
-                       TextTrimming="CharacterEllipsis"
+    <StackPanel>
+      <!-- Compact Search Box -->
+      <Border x:Name="SearchBorder"
+              Background="#10808080"
+              BorderBrush="#22808080"
+              BorderThickness="1"
+              CornerRadius="6"
+              Padding="7,4"
+              Margin="0,0,0,7"
+              Cursor="IBeam"
+              PreviewMouseLeftButtonDown="SearchBorder_PreviewMouseLeftButtonDown">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+
+          <TextBlock Grid.Column="0"
+                     Text="&#xE721;"
+                     FontFamily="Segoe MDL2 Assets"
+                     FontSize="11.5"
+                     Opacity="0.58"
+                     VerticalAlignment="Center"
+                     Margin="0,0,6,0" />
+
+          <Grid Grid.Column="1">
+            <TextBox x:Name="SearchBox"
+                     Background="Transparent"
+                     BorderThickness="0"
+                     Padding="0"
+                     FontSize="12.5"
+                     VerticalContentAlignment="Center"
+                     TextChanged="SearchBox_TextChanged"
+                     PreviewKeyDown="SearchBox_PreviewKeyDown" />
+            <TextBlock x:Name="SearchPlaceholder"
+                       Text="{DynamicResource PasteHistory_SearchPlaceholder}"
+                       FontSize="12"
+                       Opacity="0.48"
                        VerticalAlignment="Center"
-                       Visibility="{Binding TextVisibility}" />
-            <StackPanel Orientation="Horizontal"
-                        VerticalAlignment="Center"
-                        Visibility="{Binding ImageVisibility}">
-              <Border CornerRadius="4"
-                      BorderBrush="#22000000"
-                      BorderThickness="1"
-                      ClipToBounds="True"
-                      Margin="0,0,8,0">
-                <Image Source="{Binding Thumbnail}"
-                       MaxWidth="128"
-                       MaxHeight="52"
-                       Stretch="Uniform" />
-              </Border>
-              <TextBlock Text="{Binding Preview}"
-                         VerticalAlignment="Center"
-                         Opacity="0.78"
-                         FontSize="12" />
-            </StackPanel>
+                       IsHitTestVisible="False" />
           </Grid>
-        </DataTemplate>
-      </ListBox.ItemTemplate>
-    </ListBox>
+
+          <Button x:Name="ClearSearchButton"
+                  Grid.Column="2"
+                  Style="{StaticResource RowActionButton}"
+                  Width="18"
+                  Height="18"
+                  Margin="4,0,0,0"
+                  Visibility="Collapsed"
+                  Click="ClearSearchButton_Click"
+                  ToolTip="{DynamicResource PasteHistory_ClearSearch}">
+            <TextBlock Text="&#xE711;" FontFamily="Segoe MDL2 Assets" FontSize="9" Opacity="0.7" />
+          </Button>
+        </Grid>
+      </Border>
+
+      <ListBox x:Name="ItemsList"
+               MinWidth="248"
+               MaxHeight="400"
+               PreviewMouseLeftButtonUp="ItemsList_PreviewMouseLeftButtonUp">
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+
+              <Grid Grid.Column="0" Margin="0,0,6,0">
+                <TextBlock Text="{Binding Preview}"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center"
+                           Visibility="{Binding TextVisibility}" />
+                <StackPanel Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            Visibility="{Binding ImageVisibility}">
+                  <Border CornerRadius="4"
+                          BorderBrush="#22000000"
+                          BorderThickness="1"
+                          ClipToBounds="True"
+                          Margin="0,0,8,0">
+                    <Image Source="{Binding Thumbnail}"
+                           MaxWidth="128"
+                           MaxHeight="52"
+                           Stretch="Uniform" />
+                  </Border>
+                  <TextBlock Text="{Binding Preview}"
+                             VerticalAlignment="Center"
+                             Opacity="0.78"
+                             FontSize="12" />
+                </StackPanel>
+              </Grid>
+
+              <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Style="{StaticResource RowActionButton}"
+                        Tag="{Binding Entry}"
+                        Click="PinItemButton_Click"
+                        ToolTip="{Binding PinTooltip}">
+                  <TextBlock Text="&#xE718;"
+                             FontFamily="Segoe MDL2 Assets"
+                             FontSize="11"
+                             Foreground="{Binding PinForeground}"
+                             Opacity="{Binding PinOpacity}" />
+                </Button>
+                <Button Style="{StaticResource RowActionButton}"
+                        Tag="{Binding Entry}"
+                        Click="DeleteItemButton_Click"
+                        ToolTip="{DynamicResource PasteHistory_DeleteItem}">
+                  <TextBlock Text="&#xE711;"
+                             FontFamily="Segoe MDL2 Assets"
+                             FontSize="9.5"
+                             Opacity="0.62" />
+                </Button>
+              </StackPanel>
+            </Grid>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+
+      <TextBlock x:Name="EmptySearchText"
+                 Text="{DynamicResource PasteHistory_NoMatches}"
+                 FontSize="12"
+                 Opacity="0.58"
+                 HorizontalAlignment="Center"
+                 Margin="6,10"
+                 Visibility="Collapsed" />
+    </StackPanel>
   </Border>
 </Window>

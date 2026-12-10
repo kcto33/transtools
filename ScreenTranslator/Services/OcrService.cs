@@ -133,6 +133,9 @@ public sealed class OcrService
       return preparedText;
 
     ct.ThrowIfCancellationRequested();
+    if (converted.Width > OcrEngine.MaxImageDimension || converted.Height > OcrEngine.MaxImageDimension)
+      return string.Empty;
+
     using var rawSoftwareBitmap = ToSoftwareBitmap(converted);
     var rawText = await RecognizeWithLanguageAsync(rawSoftwareBitmap, tag, ct);
     if (!string.IsNullOrWhiteSpace(rawText) || !ShouldRetryWithEnhancedBitmap(converted))
@@ -309,22 +312,40 @@ public sealed class OcrService
   internal static Bitmap CreatePreparedBitmap(Bitmap src)
   {
     var maxAllowed = (int)Math.Min(PreparedMaxDimensionPx, OcrEngine.MaxImageDimension);
-    var desiredScale = GetPreparedScale(src.Width, src.Height);
-    var scale = desiredScale;
-    while (scale > 1 &&
-           ((src.Width * scale) + 48 > maxAllowed || (src.Height * scale) + 48 > maxAllowed))
-    {
-      scale--;
-    }
+    int targetWidth;
+    int targetHeight;
+    int padding;
 
-    var padding = Math.Clamp(12 * scale, 16, 36);
-    if ((src.Width * scale) + (padding * 2) > maxAllowed || (src.Height * scale) + (padding * 2) > maxAllowed)
+    if (src.Width > maxAllowed || src.Height > maxAllowed)
     {
+      // Downscale oversized full-screen / multi-monitor captures so Windows.Media.Ocr stays within MaxImageDimension.
+      var ratio = Math.Min((double)maxAllowed / src.Width, (double)maxAllowed / src.Height);
+      targetWidth = Math.Max(1, (int)Math.Floor(src.Width * ratio));
+      targetHeight = Math.Max(1, (int)Math.Floor(src.Height * ratio));
       padding = 0;
     }
+    else
+    {
+      var desiredScale = GetPreparedScale(src.Width, src.Height);
+      var scale = desiredScale;
+      while (scale > 1 &&
+             ((src.Width * scale) + 48 > maxAllowed || (src.Height * scale) + 48 > maxAllowed))
+      {
+        scale--;
+      }
 
-    var width = (src.Width * scale) + (padding * 2);
-    var height = (src.Height * scale) + (padding * 2);
+      padding = Math.Clamp(12 * scale, 16, 36);
+      if ((src.Width * scale) + (padding * 2) > maxAllowed || (src.Height * scale) + (padding * 2) > maxAllowed)
+      {
+        padding = 0;
+      }
+
+      targetWidth = src.Width * scale;
+      targetHeight = src.Height * scale;
+    }
+
+    var width = targetWidth + (padding * 2);
+    var height = targetHeight + (padding * 2);
     var background = EstimatePaddingColor(src);
 
     var bmp = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
@@ -334,7 +355,7 @@ public sealed class OcrService
     g.InterpolationMode = InterpolationMode.HighQualityBicubic;
     g.PixelOffsetMode = PixelOffsetMode.HighQuality;
     g.SmoothingMode = SmoothingMode.HighQuality;
-    g.DrawImage(src, new Rectangle(padding, padding, src.Width * scale, src.Height * scale));
+    g.DrawImage(src, new Rectangle(padding, padding, targetWidth, targetHeight));
     return bmp;
   }
 

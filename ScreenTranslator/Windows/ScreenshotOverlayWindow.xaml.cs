@@ -84,6 +84,8 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   private readonly Action? _onFreeformRequested;
   private readonly Action<WinRect, double, double>? _onLongScreenshotRequested;
   private readonly Action<WinRect, double, double>? _onGifRecordingRequested;
+  private readonly Action<string, WinRect>? _onOcrTranslateRequested;
+  private readonly Action<string, WinRect>? _onOcrLookupRequested;
   private readonly List<WpfPoint> _annotationPoints = [];
 
   private WpfPoint _startPoint;
@@ -150,7 +152,9 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     Action<WinRect, double, double>? onLongScreenshotRequested,
     Action<WinRect, double, double>? onGifRecordingRequested,
     BitmapSource? initialCapturedScreen,
-    SharedAccessService? sharedAccess)
+    SharedAccessService? sharedAccess,
+    Action<string, WinRect>? onOcrTranslateRequested = null,
+    Action<string, WinRect>? onOcrLookupRequested = null)
   {
     _settings = settings;
     _sharedAccess = sharedAccess;
@@ -159,6 +163,8 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     _onFreeformRequested = onFreeformRequested;
     _onLongScreenshotRequested = onLongScreenshotRequested;
     _onGifRecordingRequested = onGifRecordingRequested;
+    _onOcrTranslateRequested = onOcrTranslateRequested;
+    _onOcrLookupRequested = onOcrLookupRequested;
     _capturedScreen = initialCapturedScreen;
 
     InitializeComponent();
@@ -1814,11 +1820,58 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     OcrPlaceholderText.Visibility = Visibility.Collapsed;
   }
 
+  internal static string GetActiveOcrActionText(string? fullText, string? selectedText)
+  {
+    return !string.IsNullOrWhiteSpace(selectedText)
+      ? selectedText.Trim()
+      : (fullText ?? string.Empty).Trim();
+  }
+
+  private void BtnOcrTranslate_Click(object sender, RoutedEventArgs e)
+  {
+    if (_isRunningOcr || _onOcrTranslateRequested is null)
+    {
+      return;
+    }
+
+    var text = GetActiveOcrActionText(OcrResultTextBox.Text, OcrResultTextBox.SelectedText);
+    if (string.IsNullOrWhiteSpace(text))
+    {
+      return;
+    }
+
+    var region = _selectedRegion;
+    Close();
+    _onOcrTranslateRequested(text, region);
+  }
+
+  private void BtnOcrLookup_Click(object sender, RoutedEventArgs e)
+  {
+    if (_isRunningOcr || _onOcrLookupRequested is null)
+    {
+      return;
+    }
+
+    var text = GetActiveOcrActionText(OcrResultTextBox.Text, OcrResultTextBox.SelectedText);
+    if (string.IsNullOrWhiteSpace(text))
+    {
+      return;
+    }
+
+    var region = _selectedRegion;
+    Close();
+    _onOcrLookupRequested(text, region);
+  }
+
   private void UpdateOcrCopyButtonState()
   {
     var hasText = !string.IsNullOrWhiteSpace(OcrResultTextBox.Text);
     var hasSelection = OcrResultTextBox.SelectionLength > 0;
     BtnOcrCopy.IsEnabled = hasText && !_isRunningOcr;
+    BtnOcrTranslate.Visibility = _onOcrTranslateRequested is not null ? Visibility.Visible : Visibility.Collapsed;
+    BtnOcrTranslate.IsEnabled = hasText && !_isRunningOcr;
+    BtnOcrLookup.Visibility = _onOcrLookupRequested is not null ? Visibility.Visible : Visibility.Collapsed;
+    BtnOcrLookup.IsEnabled = hasText && !_isRunningOcr;
     BtnOcrCopyText.Text = hasSelection
       ? LocalizationService.GetString("Screenshot_OcrPanel_CopySelected", "Copy selected")
       : LocalizationService.GetString("Screenshot_OcrPanel_CopyAll", "Copy all");
@@ -1891,6 +1944,37 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     Canvas.SetTop(OcrResultPanel, pos.Y);
   }
 
+  internal static async Task<string> ExtractBestTextFromImageAsync(
+    BitmapSource image,
+    AppSettings settings,
+    SharedAccessService? sharedAccess,
+    CancellationToken ct)
+  {
+    ct.ThrowIfCancellationRequested();
+    var useAi = !RapidOcrModelManager.Default.IsReady && QwenLookupClient.CanUseVisionOcr(settings, sharedAccess);
+    if (useAi)
+    {
+      try
+      {
+        var aiText = await ExtractTextWithVisionAsync(image, settings, sharedAccess, onProgress: null, ct).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(aiText))
+        {
+          return aiText.Trim();
+        }
+      }
+      catch (OperationCanceledException)
+      {
+        throw;
+      }
+      catch
+      {
+        // Fall back cleanly to local OCR when Vision OCR is unavailable or times out.
+      }
+    }
+
+    return await ExtractTextFromImageAsync(image, ct).ConfigureAwait(false);
+  }
+
   internal static async Task<string> ExtractTextWithVisionAsync(
     BitmapSource image,
     AppSettings settings,
@@ -1900,18 +1984,30 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   {
     ct.ThrowIfCancellationRequested();
     var frozen = image.IsFrozen ? image : (BitmapSource)image.GetAsFrozen();
-    var pngBytes = await Task.Run(() => EncodePngBytes(frozen), ct).ConfigureAwait(false);
+    var (bytes, mediaType) = await Task.Run(() => EncodeVisionOcrImage(frozen), ct).ConfigureAwait(false);
     var client = new QwenLookupClient(SharedVisionOcrHttpClient, sharedAccess);
-    return await client.ExtractTextAsync(settings.Lookup, pngBytes, "image/png", onProgress, ct).ConfigureAwait(false);
+    return await client.ExtractTextAsync(settings.Lookup, bytes, mediaType, onProgress, ct).ConfigureAwait(false);
   }
 
-  private static byte[] EncodePngBytes(BitmapSource image)
+  internal static (byte[] Bytes, string MediaType) EncodeVisionOcrImage(BitmapSource image)
   {
-    var encoder = new PngBitmapEncoder();
-    encoder.Frames.Add(BitmapFrame.Create(image));
+    const int MaxEdge = 1920;
+    var prepared = image;
+    var longestEdge = Math.Max(image.PixelWidth, image.PixelHeight);
+    if (longestEdge > MaxEdge)
+    {
+      var scale = (double)MaxEdge / longestEdge;
+      var scaled = new TransformedBitmap(image, new ScaleTransform(scale, scale));
+      scaled.Freeze();
+      prepared = scaled;
+    }
+
+    var useJpeg = (long)prepared.PixelWidth * prepared.PixelHeight >= 500_000;
+    BitmapEncoder encoder = useJpeg ? new JpegBitmapEncoder { QualityLevel = 90 } : new PngBitmapEncoder();
+    encoder.Frames.Add(BitmapFrame.Create(prepared));
     using var stream = new MemoryStream();
     encoder.Save(stream);
-    return stream.ToArray();
+    return (stream.ToArray(), useJpeg ? "image/jpeg" : "image/png");
   }
 
   internal static async Task<string> ExtractTextFromImageAsync(BitmapSource image, CancellationToken ct)

@@ -35,17 +35,19 @@ Note: Selection is clamped to the monitor where you start the drag.
 4. Click the short answer to expand details and sources. To ask a follow-up, hold **Ctrl+Alt+M** or the bubble's microphone button while speaking, then release to send. The expanded details show the recognized question. Use **Hold to retry** to replace it using the same selections. Click outside the bubble or switch windows to dismiss it after collecting selections.
 5. If a lookup fails, click **Retry lookup** in the error bubble to reuse the same selections and question. If speech recognition failed, the retry uses the same recording.
 6. Price and currency lookup results include inline quick currency buttons (`CNY / USD / EUR / JPY`) inside the bubble to re-convert instantly using cached same-day exchange rates without another model call.
+7. Click **Ask** in the bottom dock to open a collapsible text follow-up input (`Enter` to send, `Esc` to collapse) without using voice, and click **History** to browse and restore recent lookups.
 
 Change the shortcuts, font size, padding, and maximum width in Lookup Anything settings. A lookup keeps its selections and responses for the active session. After three consecutive requests for the same conversion currency, the app remembers it as your default.
 
 ## Paste History (Clipboard Picker)
 1) Press `Ctrl+Shift+V` or choose "Paste history" from the tray menu.
 2) A small picker appears near the cursor with recent text and image entries (images include thumbnail previews and dimensions).
-3) Use `Up`/`Down` to select, `Enter` or click to paste, `Esc` to close.
+3) Use `Up`/`Down` to select, `Enter` or click to paste, `Delete` to remove the selected item, `Esc` to clear search or close.
+4) Click the search bar to filter entries live by keyword or image dimensions; use row actions to pin frequently used items to the top or delete individual items.
 
 Details:
-- Stores both text and image entries.
-- Duplicates are removed (latest stays on top).
+- Stores both text and image entries with per-image and total image memory caps (oldest unpinned images are evicted first).
+- Duplicates are removed (latest stays on top; pinned entries remain protected at the top).
 - History size is configurable (1-20 items).
 
 ## Screenshot and Pin
@@ -79,12 +81,13 @@ Freeform mode:
 
 Pinned image window:
 - Drag to move.
-- Mouse wheel to zoom.
-- Right-click for Copy / Save / Close.
+- Mouse wheel to zoom; `Ctrl+Wheel` to adjust opacity (20%–100%).
+- Right-click for Copy / Save / Extract text (OCR) / Translate image text / Lookup this image / Reset opacity / Close.
 - Double-click or `Esc` to close.
 
 OCR result panel:
 - Drag or edit the panel contents, then copy selected text or all text. Closing it preserves the screenshot and annotations.
+- Send the extracted (or selected) text directly to Translate or Lookup Anything in one click.
 - Switch between local and AI OCR when an AI service is configured. AI failures and timeouts fall back to local recognition.
 - Download or remove PP-OCRv5 Mobile offline models in Screenshot and Notes settings; the panel also offers a download action. Windows OCR remains available as a fallback.
 - Supported screenshot and translation flows use installed local models automatically. Loading and inference run in the background.

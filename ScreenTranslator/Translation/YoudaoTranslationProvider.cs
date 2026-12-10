@@ -51,58 +51,67 @@ public sealed class YoudaoTranslationProvider : ITranslationProvider
       throw new InvalidOperationException("Youdao is not configured. Set AppId/AppSecret in Settings.");
 
     var q = text.Trim();
-    var salt = Guid.NewGuid().ToString("N");
-    var curtime = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
-
     var ydFrom = MapLang(from, isFrom: true);
     var ydTo = MapLang(to, isFrom: false);
 
-    var sign = ComputeV3Sign(_appId, _appSecret, q, salt, curtime);
-
-    var form = new Dictionary<string, string>
+    int[] rateLimitRetryDelaysMs = [350, 700, 1100];
+    for (var attempt = 0; ; attempt++)
     {
-      ["q"] = q,
-      ["from"] = ydFrom,
-      ["to"] = ydTo,
-      ["appKey"] = _appId,
-      ["salt"] = salt,
-      ["sign"] = sign,
-      ["signType"] = "v3",
-      ["curtime"] = curtime,
-      ["strict"] = "true",
-    };
+      ct.ThrowIfCancellationRequested();
+      var salt = Guid.NewGuid().ToString("N");
+      var curtime = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+      var sign = ComputeV3Sign(_appId, _appSecret, q, salt, curtime);
 
-    if (!string.IsNullOrWhiteSpace(_domain))
-      form["domain"] = _domain;
+      var form = new Dictionary<string, string>
+      {
+        ["q"] = q,
+        ["from"] = ydFrom,
+        ["to"] = ydTo,
+        ["appKey"] = _appId,
+        ["salt"] = salt,
+        ["sign"] = sign,
+        ["signType"] = "v3",
+        ["curtime"] = curtime,
+        ["strict"] = "true",
+      };
 
-    if (_rejectFallback.HasValue)
-      form["rejectFallback"] = _rejectFallback.Value ? "true" : "false";
+      if (!string.IsNullOrWhiteSpace(_domain))
+        form["domain"] = _domain;
 
-    using var content = new FormUrlEncodedContent(form);
+      if (_rejectFallback.HasValue)
+        form["rejectFallback"] = _rejectFallback.Value ? "true" : "false";
 
-    using var req = new HttpRequestMessage(HttpMethod.Post, _endpoint)
-    {
-      Content = content,
-    };
+      using var content = new FormUrlEncodedContent(form);
+      using var req = new HttpRequestMessage(HttpMethod.Post, _endpoint)
+      {
+        Content = content,
+      };
 
-    using var resp = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
-    var json = await resp.Content.ReadAsStringAsync(ct);
+      using var resp = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+      var json = await resp.Content.ReadAsStringAsync(ct);
 
-    if (!resp.IsSuccessStatusCode)
-      throw new InvalidOperationException($"Youdao HTTP {(int)resp.StatusCode}: {json}");
+      if (!resp.IsSuccessStatusCode)
+        throw new InvalidOperationException($"Youdao HTTP {(int)resp.StatusCode}: {json}");
 
-    var dto = JsonSerializer.Deserialize<YoudaoResponse>(json);
-    if (dto is null)
-      throw new InvalidOperationException($"Youdao response parse failed. raw={NormalizeForError(json)}");
+      var dto = JsonSerializer.Deserialize<YoudaoResponse>(json);
+      if (dto is null)
+        throw new InvalidOperationException($"Youdao response parse failed. raw={NormalizeForError(json)}");
 
-    if (!string.Equals(dto.ErrorCode, "0", StringComparison.OrdinalIgnoreCase))
-      throw new InvalidOperationException(BuildErrorMessage(dto, json));
+      if (string.Equals(dto.ErrorCode, "411", StringComparison.OrdinalIgnoreCase) && attempt < rateLimitRetryDelaysMs.Length)
+      {
+        await Task.Delay(rateLimitRetryDelaysMs[attempt], ct);
+        continue;
+      }
 
-    var translated = dto.Translation is { Length: > 0 }
-      ? string.Join("\n", dto.Translation.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()))
-      : string.Empty;
+      if (!string.Equals(dto.ErrorCode, "0", StringComparison.OrdinalIgnoreCase))
+        throw new InvalidOperationException(BuildErrorMessage(dto, json));
 
-    return translated.Trim();
+      var translated = dto.Translation is { Length: > 0 }
+        ? string.Join("\n", dto.Translation.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()))
+        : string.Empty;
+
+      return translated.Trim();
+    }
   }
 
   private static string MapLang(string lang, bool isFrom)

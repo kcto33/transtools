@@ -319,9 +319,17 @@ Paste history preview</sys:String>
   <sys:String x:Key="Screenshot_OcrPanel_Copied">已复制</sys:String>
   <sys:String x:Key="Screenshot_OcrPanel_CopiedSelected">已复制选中文字</sys:String>
   <sys:String x:Key="Screenshot_OcrPanel_Hint">可选中局部文字复制或直接编辑</sys:String>
+  <sys:String x:Key="Screenshot_OcrPanel_Translate">翻译</sys:String>
+  <sys:String x:Key="Screenshot_OcrPanel_TranslateTip">将当前（或选中的）提字文本直接翻译</sys:String>
+  <sys:String x:Key="Screenshot_OcrPanel_Lookup">万物查询</sys:String>
+  <sys:String x:Key="Screenshot_OcrPanel_LookupTip">将当前（或选中的）提字文本交给万物查询</sys:String>
 
   <sys:String x:Key="PinMenu_Copy">复制</sys:String>
   <sys:String x:Key="PinMenu_Save">保存...</sys:String>
+  <sys:String x:Key="PinMenu_Ocr">提字（OCR 复制文字）</sys:String>
+  <sys:String x:Key="PinMenu_Translate">翻译贴图文字</sys:String>
+  <sys:String x:Key="PinMenu_Lookup">万物查询此图</sys:String>
+  <sys:String x:Key="PinMenu_ResetOpacity">重置透明度 (100%)</sys:String>
   <sys:String x:Key="PinMenu_Close">关闭</sys:String>
 
   <sys:String x:Key="LongScreenshot_Title">长截图</sys:String>
@@ -492,4 +500,18 @@ Paste history preview</sys:String>
   <sys:String x:Key="Access_Unavailable">暂时无法连接共享服务，请稍后重试。</sys:String>
   <sys:String x:Key="Access_InvalidEndpoint">授权服务地址需要使用有效的 HTTPS 地址。</sys:String>
   <sys:String x:Key="Access_SaveFailed">无法保存激活信息，请检查设置文件是否可写。</sys:String>
+
+  <sys:String x:Key="PasteHistory_SearchPlaceholder">搜索历史…</sys:String>
+  <sys:String x:Key="PasteHistory_ClearSearch">清空搜索</sys:String>
+  <sys:String x:Key="PasteHistory_PinItem">置顶</sys:String>
+  <sys:String x:Key="PasteHistory_UnpinItem">取消置顶</sys:String>
+  <sys:String x:Key="PasteHistory_DeleteItem">删除</sys:String>
+  <sys:String x:Key="PasteHistory_NoMatches">没有匹配的历史记录</sys:String>
+
+  <sys:String x:Key="Lookup_AskText">追问</sys:String>
+  <sys:String x:Key="Lookup_TextFollowUpPlaceholder">输入追问，按 Enter 发送…</sys:String>
+  <sys:String x:Key="Lookup_SendFollowUp">发送</sys:String>
+  <sys:String x:Key="Lookup_History">历史</sys:String>
+  <sys:String x:Key="Lookup_HistoryTitle">最近查询</sys:String>
+  <sys:String x:Key="Lookup_HistoryImagesLabel">{0} 张截图</sys:String>
 </ResourceDictionary>
