@@ -145,6 +145,7 @@ public partial class App : System.Windows.Application
     _clipboardHistory?.Dispose();
     _screenshotController?.CloseAllPinWindows();
     _floatingNotes?.Dispose();
+    Services.RapidOcrEngineService.Shared.Dispose();
     base.OnExit(e);
   }
 

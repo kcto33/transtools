@@ -49,6 +49,8 @@ public sealed class OcrService
     $"(?<=[{CjkCharClass}])[ \\t]+(?=/)|(?<=/)[ \\t]+(?=[{CjkCharClass}])",
     RegexOptions.Compiled);
 
+  internal static OcrService Shared { get; } = new();
+
   private readonly Dictionary<string, OcrEngine> _engines = new(StringComparer.OrdinalIgnoreCase);
   private readonly object _lock = new();
   private readonly IRapidOcrEngine? _rapidOcr;
@@ -101,15 +103,14 @@ public sealed class OcrService
   {
     ct.ThrowIfCancellationRequested();
 
-    using var converted = EnsureBgra32(bitmap);
     var tag = NormalizeLanguage(languageTag);
 
     if (_rapidOcr is { IsReady: true } && ShouldUseRapidOcr(tag))
     {
       try
       {
-        // Model initialization and inference are CPU-bound, including the first call.
-        var rapidText = await Task.Run(() => _rapidOcr.TryRecognize(converted, ct), ct).ConfigureAwait(false);
+        // Pass the original bitmap directly to RapidOCR to avoid an extra full-image EnsureBgra32 copy.
+        var rapidText = await Task.Run(() => _rapidOcr.TryRecognize(bitmap, ct), ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         if (!string.IsNullOrWhiteSpace(rapidText))
           return rapidText;
@@ -123,6 +124,8 @@ public sealed class OcrService
         // Fall back to Windows OCR if ONNX runtime or model load fails.
       }
     }
+
+    using var converted = EnsureBgra32(bitmap);
 
     // Upscale and pad desktop-DPI captures first: Windows.Media.Ocr drops edge characters
     // and frequently misreads 1x small CJK/UI fonts without border padding and upscaling.

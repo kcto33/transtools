@@ -7,6 +7,7 @@ namespace ScreenTranslator.Services;
 
 public sealed class TranslationService
 {
+  private const int MaxBatchChars = 1500;
   private readonly SettingsService _settings;
   private readonly Func<ITranslationProvider>? _providerFactory;
   private static readonly Regex CompoundWordPattern = new(
@@ -77,20 +78,78 @@ public sealed class TranslationService
 
     var parts = LineBreakPattern.Split(normalizedText);
     var builder = new StringBuilder(normalizedText.Length);
+    var pendingProse = new StringBuilder();
+    var pendingSingleBreak = string.Empty;
+
+    async Task FlushPendingProseAsync()
+    {
+      if (pendingProse.Length > 0)
+      {
+        builder.Append(await TranslateSingleSegmentAsync(provider, pendingProse.ToString(), from, to, ct));
+        pendingProse.Clear();
+      }
+
+      if (pendingSingleBreak.Length > 0)
+      {
+        builder.Append(pendingSingleBreak);
+        pendingSingleBreak = string.Empty;
+      }
+    }
+
+    var consecutiveLineBreaks = 0;
     foreach (var part in parts)
     {
       if (string.IsNullOrEmpty(part))
         continue;
 
-      if (IsLineBreakToken(part) || string.IsNullOrWhiteSpace(part))
+      if (IsLineBreakToken(part))
       {
+        consecutiveLineBreaks++;
+        if (pendingProse.Length > 0 && consecutiveLineBreaks == 1)
+        {
+          pendingSingleBreak = part;
+        }
+        else
+        {
+          await FlushPendingProseAsync();
+          builder.Append(part);
+        }
+        continue;
+      }
+
+      if (string.IsNullOrWhiteSpace(part))
+      {
+        await FlushPendingProseAsync();
+        builder.Append(part);
+        consecutiveLineBreaks = 0;
+        continue;
+      }
+
+      consecutiveLineBreaks = 0;
+
+      if (ShouldPreserveOriginalSegment(part))
+      {
+        await FlushPendingProseAsync();
         builder.Append(part);
         continue;
       }
 
-      builder.Append(await TranslateSingleSegmentAsync(provider, part, from, to, ct));
+      if (pendingProse.Length > 0 &&
+          pendingProse.Length + pendingSingleBreak.Length + part.Length > MaxBatchChars)
+      {
+        await FlushPendingProseAsync();
+      }
+
+      if (pendingProse.Length > 0 && pendingSingleBreak.Length > 0)
+      {
+        pendingProse.Append(pendingSingleBreak);
+        pendingSingleBreak = string.Empty;
+      }
+
+      pendingProse.Append(part);
     }
 
+    await FlushPendingProseAsync();
     return builder.ToString();
   }
 

@@ -41,6 +41,7 @@ public partial class PinWindow : Window
   private double _panStartVerticalOffset;
 
   private BitmapSource? _imageSource;
+  private WinRect? _initialPixelRegion;
   private double _nativeContentWidthDip;
   private double _nativeContentHeightDip;
   private double _zoom = 1.0;
@@ -94,7 +95,13 @@ public partial class PinWindow : Window
   {
     _isClosed = true;
     _statusBadgeTimer.Stop();
+    _imageSource = null;
+    PinnedImage.Source = null;
+    _onTranslateRequested = null;
+    _onLookupRequested = null;
+    _ocrImageAsync = null;
     base.OnClosed(e);
+    MemoryReclaimService.ScheduleReclaim();
   }
 
   internal static double AdjustOpacity(double currentOpacity, int wheelDelta)
@@ -125,27 +132,93 @@ public partial class PinWindow : Window
     var ex = NativeMethods.GetWindowLong(_hwnd, NativeMethods.GWL_EXSTYLE);
     ex |= NativeMethods.WS_EX_TOOLWINDOW;
     NativeMethods.SetWindowLong(_hwnd, NativeMethods.GWL_EXSTYLE, ex);
+
+    ApplyInitialPixelPosition();
+  }
+
+  protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+  {
+    base.OnDpiChanged(oldDpi, newDpi);
+    if (_isClosed || _imageSource is null)
+    {
+      return;
+    }
+
+    if (Math.Abs(newDpi.DpiScaleX - oldDpi.DpiScaleX) < 0.001 &&
+        Math.Abs(newDpi.DpiScaleY - oldDpi.DpiScaleY) < 0.001)
+    {
+      return;
+    }
+
+    ApplyImageMetrics(_imageSource, newDpi.DpiScaleX, newDpi.DpiScaleY, preserveZoomRatio: true);
+  }
+
+  internal void SetInitialPixelRegion(WinRect regionPx)
+  {
+    _initialPixelRegion = regionPx;
+    if (_hwnd != IntPtr.Zero)
+    {
+      ApplyInitialPixelPosition();
+    }
+  }
+
+  internal static System.Drawing.Point CalculateClampedPixelPosition(
+    WinRect regionPx,
+    System.Drawing.Size windowSizePx,
+    WinRect workAreaPx)
+  {
+    var maxX = Math.Max(workAreaPx.Left, workAreaPx.Right - Math.Max(1, windowSizePx.Width));
+    var maxY = Math.Max(workAreaPx.Top, workAreaPx.Bottom - Math.Max(1, windowSizePx.Height));
+    return new System.Drawing.Point(
+      Math.Clamp(regionPx.X, workAreaPx.Left, maxX),
+      Math.Clamp(regionPx.Y, workAreaPx.Top, maxY));
+  }
+
+  private void ApplyInitialPixelPosition()
+  {
+    if (_hwnd == IntPtr.Zero || _initialPixelRegion is not { } region)
+    {
+      return;
+    }
+
+    // Move the native HWND onto the target monitor in physical pixels FIRST so Windows
+    // resolves the true per-monitor DPI instead of snapping onto the primary display.
+    NativeMethods.SetWindowPos(
+      _hwnd,
+      IntPtr.Zero,
+      region.X,
+      region.Y,
+      0,
+      0,
+      NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+
+    var targetDpi = ScreenMetricsService.GetDpiScale(this);
+    if (_imageSource is not null)
+    {
+      ApplyImageMetrics(_imageSource, targetDpi.DpiScaleX, targetDpi.DpiScaleY, preserveZoomRatio: false);
+    }
+
+    var workAreaPx = System.Windows.Forms.Screen.FromRectangle(region).WorkingArea;
+    var windowSizePx = new System.Drawing.Size(
+      Math.Max(1, (int)Math.Round(Width * targetDpi.DpiScaleX)),
+      Math.Max(1, (int)Math.Round(Height * targetDpi.DpiScaleY)));
+    var clamped = CalculateClampedPixelPosition(region, windowSizePx, workAreaPx);
+
+    NativeMethods.SetWindowPos(
+      _hwnd,
+      IntPtr.Zero,
+      clamped.X,
+      clamped.Y,
+      windowSizePx.Width,
+      windowSizePx.Height,
+      NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
   }
 
   public void SetImage(BitmapSource bitmapSource, double dpiScaleX = 1.0, double dpiScaleY = 1.0)
   {
     _imageSource = bitmapSource;
     PinnedImage.Source = bitmapSource;
-
-    var safeDpiX = dpiScaleX <= 0 ? 1.0 : dpiScaleX;
-    var safeDpiY = dpiScaleY <= 0 ? 1.0 : dpiScaleY;
-
-    _nativeContentWidthDip = Math.Max(1, bitmapSource.PixelWidth / safeDpiX);
-    _nativeContentHeightDip = Math.Max(1, bitmapSource.PixelHeight / safeDpiY);
-
-    PinnedImage.Width = _nativeContentWidthDip;
-    PinnedImage.Height = _nativeContentHeightDip;
-
-    _fitZoom = CalculateFitZoom();
-    _zoom = _fitZoom;
-
-    ApplyZoom(_zoom);
-    UpdateWindowSizeForZoom(_zoom);
+    ApplyImageMetrics(bitmapSource, dpiScaleX, dpiScaleY, preserveZoomRatio: false);
 
     Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
     {
@@ -154,10 +227,59 @@ public partial class PinWindow : Window
     }));
   }
 
-  private double CalculateFitZoom()
+  private void ApplyImageMetrics(BitmapSource bitmapSource, double dpiScaleX, double dpiScaleY, bool preserveZoomRatio)
   {
-    var maxContentWidth = Math.Max(260, SystemParameters.WorkArea.Width * 0.82) - ChromeSizeDip;
-    var maxContentHeight = Math.Max(240, SystemParameters.WorkArea.Height * 0.82) - ChromeSizeDip;
+    var safeDpiX = dpiScaleX <= 0 ? 1.0 : dpiScaleX;
+    var safeDpiY = dpiScaleY <= 0 ? 1.0 : dpiScaleY;
+
+    var prevFitZoom = _fitZoom > 0 ? _fitZoom : 1.0;
+    var prevRelativeZoom = preserveZoomRatio ? _zoom / prevFitZoom : 1.0;
+
+    _nativeContentWidthDip = Math.Max(1, bitmapSource.PixelWidth / safeDpiX);
+    _nativeContentHeightDip = Math.Max(1, bitmapSource.PixelHeight / safeDpiY);
+
+    PinnedImage.Width = _nativeContentWidthDip;
+    PinnedImage.Height = _nativeContentHeightDip;
+
+    _fitZoom = CalculateFitZoom(safeDpiX, safeDpiY);
+    _zoom = preserveZoomRatio
+      ? Math.Clamp(_fitZoom * prevRelativeZoom, MinZoom, MaxZoom)
+      : _fitZoom;
+
+    ApplyZoom(_zoom);
+    UpdateWindowSizeForZoom(_zoom, safeDpiX, safeDpiY);
+  }
+
+  private System.Windows.Size GetMonitorWorkAreaDip(double fallbackDpiX, double fallbackDpiY)
+  {
+    if (_initialPixelRegion is { Width: > 0, Height: > 0 } region)
+    {
+      var workPx = System.Windows.Forms.Screen.FromRectangle(region).WorkingArea;
+      var dpi = _hwnd != IntPtr.Zero
+        ? ScreenMetricsService.GetDpiScale(this, fallbackDpiX, fallbackDpiY)
+        : ScreenMetricsService.GetDpiScaleForBounds(region, fallbackDpiX, fallbackDpiY);
+      return new System.Windows.Size(
+        Math.Max(260, workPx.Width / Math.Max(0.5, dpi.DpiScaleX)),
+        Math.Max(240, workPx.Height / Math.Max(0.5, dpi.DpiScaleY)));
+    }
+
+    if (_hwnd != IntPtr.Zero && NativeMethods.GetWindowRect(_hwnd, out var rect))
+    {
+      var workPx = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(rect.Left, rect.Top)).WorkingArea;
+      var dpi = ScreenMetricsService.GetDpiScale(this, fallbackDpiX, fallbackDpiY);
+      return new System.Windows.Size(
+        Math.Max(260, workPx.Width / Math.Max(0.5, dpi.DpiScaleX)),
+        Math.Max(240, workPx.Height / Math.Max(0.5, dpi.DpiScaleY)));
+    }
+
+    return new System.Windows.Size(SystemParameters.WorkArea.Width, SystemParameters.WorkArea.Height);
+  }
+
+  private double CalculateFitZoom(double dpiScaleX = 1.0, double dpiScaleY = 1.0)
+  {
+    var workAreaDip = GetMonitorWorkAreaDip(dpiScaleX, dpiScaleY);
+    var maxContentWidth = Math.Max(260, workAreaDip.Width * 0.82) - ChromeSizeDip;
+    var maxContentHeight = Math.Max(240, workAreaDip.Height * 0.82) - ChromeSizeDip;
 
     if (_nativeContentWidthDip <= 0 || _nativeContentHeightDip <= 0)
     {
@@ -168,13 +290,14 @@ public partial class PinWindow : Window
     return Math.Min(1.0, Math.Max(MinZoom, fit));
   }
 
-  private void UpdateWindowSizeForZoom(double zoom)
+  private void UpdateWindowSizeForZoom(double zoom, double dpiScaleX = 1.0, double dpiScaleY = 1.0)
   {
     var desiredContentWidth = _nativeContentWidthDip * zoom;
     var desiredContentHeight = _nativeContentHeightDip * zoom;
 
-    var maxContentWidth = Math.Max(260, SystemParameters.WorkArea.Width * 0.90) - ChromeSizeDip;
-    var maxContentHeight = Math.Max(240, SystemParameters.WorkArea.Height * 0.90) - ChromeSizeDip;
+    var workAreaDip = GetMonitorWorkAreaDip(dpiScaleX, dpiScaleY);
+    var maxContentWidth = Math.Max(260, workAreaDip.Width * 0.90) - ChromeSizeDip;
+    var maxContentHeight = Math.Max(240, workAreaDip.Height * 0.90) - ChromeSizeDip;
 
     // Resize each axis independently so very tall images don't lock width
     // as soon as height reaches its cap.

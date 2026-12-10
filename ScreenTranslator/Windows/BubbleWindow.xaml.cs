@@ -24,6 +24,8 @@ namespace ScreenTranslator.Windows;
 public partial class BubbleWindow : Window
 {
   private const double StripExpandedHeight = 30;
+  private const long MouseHookGracePeriodMs = 180;
+  private static readonly IntPtr HwndTopmost = new(-1);
   private const string SpeakTooltipKey = "Bubble_SpeakTooltip";
   private const string StopSpeakingTooltipKey = "Bubble_StopSpeakTooltip";
 
@@ -80,6 +82,7 @@ public partial class BubbleWindow : Window
   private IntPtr _hwnd;
   private IntPtr _mouseHook;
   private NativeMethods.LowLevelMouseProc? _mouseHookProc;
+  private long _mouseHookArmedAtTick;
   private CancellationTokenSource? _retranslateCts;
   private bool _eqRunning;
   private bool _shimmerRunning;
@@ -225,7 +228,7 @@ public partial class BubbleWindow : Window
     EnsureMouseHook();
   }
 
-  public void ShowPlaceholder(Rectangle selectionPx)
+  public void ShowPlaceholder(Rectangle selectionPx, string? loadingStatus = null)
   {
     _selectionPx = selectionPx;
     _userDragged = false;
@@ -235,12 +238,25 @@ public partial class BubbleWindow : Window
     _sourceLanguage = null;
     _showingOriginal = false;
     _isLoading = true;
-    LoadingStatusText.Text = LocalizationService.GetString("Bubble_Translating", "Translating…");
+    _mouseHookArmedAtTick = Environment.TickCount64 + MouseHookGracePeriodMs;
+    LoadingStatusText.Text = string.IsNullOrWhiteSpace(loadingStatus)
+      ? LocalizationService.GetString("Bubble_Translating", "Translating…")
+      : loadingStatus;
     SpeakButton.Visibility = Visibility.Collapsed;
     UpdateDisplayedText();
     UpdateRetranslateButton();
     UpdateDynamicStrip();
     ShowAndPlace(selectionPx);
+  }
+
+  public void SetLoadingStatus(string statusText)
+  {
+    if (!_isLoading || string.IsNullOrWhiteSpace(statusText))
+      return;
+
+    LoadingStatusText.Text = statusText;
+    if (IsVisible)
+      ShowAndPlace(_selectionPx);
   }
 
   public void SetTranslation(
@@ -283,16 +299,27 @@ public partial class BubbleWindow : Window
     var workHeightDip = Math.Max(200, work.Height / dpiY);
     var maxWidthDip = Math.Max(220, Math.Min(workWidthDip - 64, workWidthDip * _bubbleSettings.MaxWidthRatio));
     var maxHeightDip = Math.Max(140, workHeightDip * 0.68);
+    MaxWidth = Math.Max(260, workWidthDip - 16);
+    MaxHeight = Math.Max(180, workHeightDip - 16);
     TranslationText.MaxWidth = maxWidthDip;
     TranslationScrollViewer.MaxHeight = maxHeightDip;
+
+    // Keep WPF SizeToContent driving the window dimensions so placeholder size never locks
+    // the bubble at "…" dimensions when the real translation arrives asynchronously.
+    if (SizeToContent != SizeToContent.WidthAndHeight)
+    {
+      ClearValue(WidthProperty);
+      ClearValue(HeightProperty);
+      SizeToContent = SizeToContent.WidthAndHeight;
+    }
 
     UpdateLayout();
 
     var maxBubbleWidthPx = Math.Max(1, work.Width - 16);
     var maxBubbleHeightPx = Math.Max(1, work.Height - 16);
     var bubbleSizePx = new System.Drawing.Size(
-      Math.Min(maxBubbleWidthPx, (int)Math.Ceiling(ActualWidth * dpiX)),
-      Math.Min(maxBubbleHeightPx, (int)Math.Ceiling(ActualHeight * dpiY)));
+      Math.Min(maxBubbleWidthPx, Math.Max(1, (int)Math.Ceiling(ActualWidth * dpiX))),
+      Math.Min(maxBubbleHeightPx, Math.Max(1, (int)Math.Ceiling(ActualHeight * dpiY))));
 
     if (_hwnd != IntPtr.Zero)
     {
@@ -305,8 +332,8 @@ public partial class BubbleWindow : Window
         _isRepositioning = true;
         try
         {
-          NativeMethods.SetWindowPos(_hwnd, IntPtr.Zero, clampedX, clampedY, bubbleSizePx.Width, bubbleSizePx.Height,
-            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
+          NativeMethods.SetWindowPos(_hwnd, HwndTopmost, clampedX, clampedY, 0, 0,
+            NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
           _hasPlaced = true;
         }
         finally
@@ -320,8 +347,8 @@ public partial class BubbleWindow : Window
       _isRepositioning = true;
       try
       {
-        NativeMethods.SetWindowPos(_hwnd, IntPtr.Zero, pt.X, pt.Y, bubbleSizePx.Width, bubbleSizePx.Height,
-          NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
+        NativeMethods.SetWindowPos(_hwnd, HwndTopmost, pt.X, pt.Y, 0, 0,
+          NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
         _hasPlaced = true;
       }
       finally
@@ -354,8 +381,8 @@ public partial class BubbleWindow : Window
       _isRepositioning = true;
       try
       {
-        NativeMethods.SetWindowPos(_hwnd, IntPtr.Zero, clampedX, clampedY, widthPx, heightPx,
-          NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+        NativeMethods.SetWindowPos(_hwnd, IntPtr.Zero, clampedX, clampedY, 0, 0,
+          NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
       }
       finally
       {
@@ -1031,7 +1058,7 @@ public partial class BubbleWindow : Window
 
   private IntPtr LowLevelMouseHook(int code, IntPtr wParam, IntPtr lParam)
   {
-    if (code >= 0 && IsVisible && !_isPinned)
+    if (code >= 0 && IsVisible && !_isPinned && Environment.TickCount64 >= _mouseHookArmedAtTick)
     {
       var msg = wParam.ToInt32();
       if (msg == NativeMethods.WM_LBUTTONDOWN || msg == NativeMethods.WM_RBUTTONDOWN)

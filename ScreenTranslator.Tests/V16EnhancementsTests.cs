@@ -335,12 +335,32 @@ public sealed class V16EnhancementsTests
       "https://openapi.youdao.test/api",
       "test-app",
       "test-secret",
-      httpClient: http);
+      domain: null,
+      rejectFallback: null,
+      httpClient: http,
+      rateLimitRetryDelaysMs: [10, 20, 30]);
 
     var result = await provider.TranslateAsync("On each iteration Brent's method approximates the function.", "auto", "zh-Hans", CancellationToken.None);
 
     Assert.Equal(2, attempts);
     Assert.Contains("插值曲线", result);
+  }
+
+  [Fact]
+  public async Task YoudaoTranslationProvider_ConvertsHttpTimeoutToTimeoutException_InsteadOfSilentCancellation()
+  {
+    using var http = new HttpClient(new StubHandler((_, _) => throw new TaskCanceledException("Simulated HTTP client timeout")));
+    var provider = new ScreenTranslator.Translation.YoudaoTranslationProvider(
+      "https://openapi.youdao.test/api",
+      "test-app",
+      "test-secret",
+      domain: null,
+      rejectFallback: null,
+      httpClient: http,
+      rateLimitRetryDelaysMs: [10]);
+
+    await Assert.ThrowsAsync<TimeoutException>(
+      () => provider.TranslateAsync("Hello world", "auto", "zh-Hans", CancellationToken.None));
   }
 
   [Fact]

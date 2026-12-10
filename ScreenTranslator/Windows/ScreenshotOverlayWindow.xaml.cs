@@ -1,5 +1,7 @@
 ﻿using System.IO;
+using System.Net;
 using System.Net.Http;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -75,7 +77,12 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   private static readonly SolidColorBrush ColorUnselectedBorder = CreateFrozenBrush(WpfColor.FromArgb(85, 255, 255, 255));
   private static readonly SolidColorBrush MosaicPreviewBrush = CreateFrozenBrush(WpfColor.FromRgb(245, 158, 11));
 
-  private static readonly HttpClient SharedVisionOcrHttpClient = new();
+  private static readonly HttpClient SharedVisionOcrHttpClient = new(new SocketsHttpHandler
+  {
+    PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+    AutomaticDecompression = DecompressionMethods.All,
+  });
+  private static readonly ConditionalWeakTable<BitmapSource, string> ExtractedImageOcrCache = new();
   private static readonly SolidColorBrush OcrFeedbackWarningBrush = CreateFrozenBrush(WpfColor.FromRgb(251, 191, 36));
 
   private readonly AppSettings _settings;
@@ -113,6 +120,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   private BitmapSource? _capturedScreen;
   private BitmapSource? _selectedImage;
   private ScreenshotAnnotationSession? _annotationSession;
+  private readonly WinRect? _explicitTargetBoundsPx;
   private System.Drawing.Rectangle _virtualScreenPx;
   private OverlayMetrics _metrics = CreateOverlayMetrics(WinRect.Empty, new WpfSize(1, 1), 1.0, 1.0);
   private double _dpiScaleX = 1.0;
@@ -154,7 +162,8 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     BitmapSource? initialCapturedScreen,
     SharedAccessService? sharedAccess,
     Action<string, WinRect>? onOcrTranslateRequested = null,
-    Action<string, WinRect>? onOcrLookupRequested = null)
+    Action<string, WinRect>? onOcrLookupRequested = null,
+    WinRect? targetBoundsPx = null)
   {
     _settings = settings;
     _sharedAccess = sharedAccess;
@@ -166,6 +175,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     _onOcrTranslateRequested = onOcrTranslateRequested;
     _onOcrLookupRequested = onOcrLookupRequested;
     _capturedScreen = initialCapturedScreen;
+    _explicitTargetBoundsPx = targetBoundsPx;
 
     InitializeComponent();
 
@@ -205,6 +215,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   private void OnLoaded(object sender, RoutedEventArgs e)
   {
     ApplyOverlayLayout(_capturedScreen);
+    PositionOverlayHintOnCursorMonitor();
     UpdateDarkOverlay(null);
 
     Focus();
@@ -214,6 +225,19 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     {
       _ = BeginCaptureAllScreensAsync();
     }
+  }
+
+  private void PositionOverlayHintOnCursorMonitor()
+  {
+    var targetWork = _virtualScreenPx;
+    if (NativeMethods.GetCursorPos(out var cursor))
+    {
+      targetWork = System.Windows.Forms.Screen.FromPoint(new DrawingPoint(cursor.X, cursor.Y)).WorkingArea;
+    }
+
+    var hintPos = CreateOverlayPointFromScreenPixel(new DrawingPoint(targetWork.Left + 20, targetWork.Top + 20));
+    Canvas.SetLeft(OverlayHint, Math.Max(0, hintPos.X));
+    Canvas.SetTop(OverlayHint, Math.Max(0, hintPos.Y));
   }
 
   protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
@@ -236,7 +260,19 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     _ocrCts = null;
     _lookupResult?.TrySetResult(_lookupOutput);
     _lookupOutput = [];
+    var hadCapturedScreen = _capturedScreen is not null;
+    _capturedScreen = null;
+    _selectedImage = null;
+    _annotationSession?.ClearAnnotations();
+    _annotationSession = null;
+    BackgroundImage.Source = null;
+    SelectedImagePreview.Source = null;
+    DarkOverlay.Data = null;
     base.OnClosed(e);
+    if (hadCapturedScreen)
+    {
+      MemoryReclaimService.ScheduleReclaim();
+    }
   }
 
   private async Task BeginCaptureAllScreensAsync()
@@ -291,10 +327,17 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     }
   }
 
-  private static BitmapSource? CaptureAllScreensBitmapSource()
+  private BitmapSource? CaptureAllScreensBitmapSource()
   {
-    var virtualScreenPx = ScreenMetricsService.GetVirtualScreenBoundsPx();
-    return ScreenCaptureService.CaptureRegion(virtualScreenPx);
+    var targetBoundsPx = ResolveOverlayTargetBoundsPx();
+    return ScreenCaptureService.CaptureRegion(targetBoundsPx);
+  }
+
+  private WinRect ResolveOverlayTargetBoundsPx()
+  {
+    return _explicitTargetBoundsPx is { Width: > 0, Height: > 0 } explicitBounds
+      ? explicitBounds
+      : ScreenMetricsService.GetOverlayTargetBoundsPx();
   }
 
   internal static bool ShouldAssignCapturedBackground(bool isClosed, BitmapSource? bitmap)
@@ -1143,10 +1186,10 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     _isSyncingOverlayBounds = true;
     try
     {
-      _virtualScreenPx = ScreenMetricsService.GetVirtualScreenBoundsPx();
+      _virtualScreenPx = ResolveOverlayTargetBoundsPx();
       if (IsVisible)
       {
-        // Position the native window at exact physical virtual-desktop pixel bounds first so
+        // Position the native window at exact physical target pixel bounds first so
         // Windows resolves the true window DPI on mixed-DPI multi-monitor configurations.
         ScreenMetricsService.PositionWindowAtPixelBounds(this, _virtualScreenPx);
       }
@@ -1204,7 +1247,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
   private void InitializeOverlayMetrics(BitmapSource? capturedScreen, DpiScale? resolvedDpi = null)
   {
-    _virtualScreenPx = ScreenMetricsService.GetVirtualScreenBoundsPx();
+    _virtualScreenPx = ResolveOverlayTargetBoundsPx();
     var dpi = resolvedDpi ?? GetActiveOverlayDpiScale(_virtualScreenPx);
     var capturedPixelSize = capturedScreen is null
       ? new WpfSize(_virtualScreenPx.Width, _virtualScreenPx.Height)
@@ -1460,10 +1503,25 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     if (crop.Width <= 0 || crop.Height <= 0)
       return null;
 
-    var croppedBitmap = new CroppedBitmap(image,
-      new Int32Rect(crop.X - origin.X, crop.Y - origin.Y, crop.Width, crop.Height));
-    croppedBitmap.Freeze();
-    return croppedBitmap;
+    // Copy only the cropped pixels into a standalone frozen BitmapSource so PinWindow / OCR
+    // do not keep a strong reference to the entire multi-monitor desktop capture.
+    var cropRect = new Int32Rect(crop.X - origin.X, crop.Y - origin.Y, crop.Width, crop.Height);
+    var bytesPerPixel = Math.Max(1, (image.Format.BitsPerPixel + 7) / 8);
+    var stride = checked(crop.Width * bytesPerPixel);
+    var buffer = new byte[checked(stride * crop.Height)];
+    image.CopyPixels(cropRect, buffer, stride, 0);
+
+    var detached = BitmapSource.Create(
+      crop.Width,
+      crop.Height,
+      image.DpiX > 0 ? image.DpiX : 96.0,
+      image.DpiY > 0 ? image.DpiY : 96.0,
+      image.Format,
+      image.Palette,
+      buffer,
+      stride);
+    detached.Freeze();
+    return detached;
   }
 
   private void BtnPin_Click(object sender, RoutedEventArgs e)
@@ -1951,6 +2009,11 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     CancellationToken ct)
   {
     ct.ThrowIfCancellationRequested();
+    if (ExtractedImageOcrCache.TryGetValue(image, out var cached) && !string.IsNullOrWhiteSpace(cached))
+    {
+      return cached;
+    }
+
     var useAi = !RapidOcrModelManager.Default.IsReady && QwenLookupClient.CanUseVisionOcr(settings, sharedAccess);
     if (useAi)
     {
@@ -1959,7 +2022,9 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
         var aiText = await ExtractTextWithVisionAsync(image, settings, sharedAccess, onProgress: null, ct).ConfigureAwait(false);
         if (!string.IsNullOrWhiteSpace(aiText))
         {
-          return aiText.Trim();
+          var trimmed = aiText.Trim();
+          ExtractedImageOcrCache.AddOrUpdate(image, trimmed);
+          return trimmed;
         }
       }
       catch (OperationCanceledException)
@@ -1972,7 +2037,13 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
       }
     }
 
-    return await ExtractTextFromImageAsync(image, ct).ConfigureAwait(false);
+    var localText = await ExtractTextFromImageAsync(image, ct).ConfigureAwait(false);
+    if (!string.IsNullOrWhiteSpace(localText))
+    {
+      ExtractedImageOcrCache.AddOrUpdate(image, localText);
+    }
+
+    return localText;
   }
 
   internal static async Task<string> ExtractTextWithVisionAsync(
@@ -2017,8 +2088,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     return await Task.Run(async () =>
     {
       using var bitmap = ConvertBitmapSourceToDrawingBitmap(frozen);
-      var ocr = new OcrService();
-      return (await ocr.RecognizeAsync(bitmap, "auto", ct)).Trim();
+      return (await OcrService.Shared.RecognizeAsync(bitmap, "auto", ct)).Trim();
     }, ct);
   }
 
@@ -3044,6 +3114,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     ToolbarContainer.Visibility = Visibility.Collapsed;
     AnnotationStyleBar.Visibility = Visibility.Collapsed;
     StatusBadge.Visibility = Visibility.Collapsed;
+    PositionOverlayHintOnCursorMonitor();
     OverlayHint.Visibility = Visibility.Visible;
     SizeIndicator.Visibility = Visibility.Collapsed;
     SelectedImagePreview.Source = null;

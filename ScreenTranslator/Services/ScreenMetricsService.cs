@@ -11,6 +11,36 @@ namespace ScreenTranslator.Services;
 internal static class ScreenMetricsService
 {
   private const double DefaultDpi = 96.0;
+  internal const int HardwareOverlayMaxEdgePx = 4096;
+  internal const long HardwareOverlayMaxPixels = 8_500_000L;
+
+  internal static Rectangle GetOverlayTargetBoundsPx()
+  {
+    var virtualBounds = GetVirtualScreenBoundsPx();
+    if (!ShouldUseActiveMonitorOverlay(virtualBounds))
+    {
+      return virtualBounds;
+    }
+
+    if (NativeMethods.GetCursorPos(out var cursor))
+    {
+      var activeScreen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(cursor.X, cursor.Y));
+      if (activeScreen.Bounds.Width > 0 && activeScreen.Bounds.Height > 0)
+      {
+        return activeScreen.Bounds;
+      }
+    }
+
+    var primary = System.Windows.Forms.Screen.PrimaryScreen?.Bounds ?? virtualBounds;
+    return primary.Width > 0 && primary.Height > 0 ? primary : virtualBounds;
+  }
+
+  internal static bool ShouldUseActiveMonitorOverlay(Rectangle virtualBoundsPx)
+  {
+    return virtualBoundsPx.Width > HardwareOverlayMaxEdgePx ||
+           virtualBoundsPx.Height > HardwareOverlayMaxEdgePx ||
+           ((long)Math.Max(0, virtualBoundsPx.Width) * Math.Max(0, virtualBoundsPx.Height)) > HardwareOverlayMaxPixels;
+  }
 
   internal static Rectangle GetVirtualScreenBoundsPx()
   {

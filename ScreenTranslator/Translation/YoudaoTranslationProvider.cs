@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
@@ -10,10 +11,17 @@ namespace ScreenTranslator.Translation;
 // Docs: https://ai.youdao.com/DOCSIRMA/html/trans/api/wbfy/index.html
 public sealed class YoudaoTranslationProvider : ITranslationProvider
 {
-  private static readonly HttpClient SharedHttp = new()
+  private static readonly HttpClient SharedHttp = new(new SocketsHttpHandler
   {
-    Timeout = TimeSpan.FromSeconds(6),
+    PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+    AutomaticDecompression = DecompressionMethods.All,
+  })
+  {
+    Timeout = TimeSpan.FromSeconds(15),
   };
+
+  private static readonly int[] DefaultRateLimitRetryDelaysMs = [1100, 1600, 2400];
+  private static long _nextAllowedRequestTicksUtc;
 
   private readonly string _endpoint;
   private readonly string _appId;
@@ -21,6 +29,7 @@ public sealed class YoudaoTranslationProvider : ITranslationProvider
   private readonly string? _domain;
   private readonly bool? _rejectFallback;
   private readonly HttpClient _httpClient;
+  private readonly int[] _rateLimitRetryDelaysMs;
 
   public YoudaoTranslationProvider(
     string endpoint,
@@ -29,6 +38,18 @@ public sealed class YoudaoTranslationProvider : ITranslationProvider
     string? domain = null,
     bool? rejectFallback = null,
     HttpClient? httpClient = null)
+    : this(endpoint, appId, appSecret, domain, rejectFallback, httpClient, DefaultRateLimitRetryDelaysMs)
+  {
+  }
+
+  internal YoudaoTranslationProvider(
+    string endpoint,
+    string appId,
+    string appSecret,
+    string? domain,
+    bool? rejectFallback,
+    HttpClient? httpClient,
+    int[] rateLimitRetryDelaysMs)
   {
     _endpoint = string.IsNullOrWhiteSpace(endpoint) ? "https://openapi.youdao.com/api" : endpoint.Trim();
     _appId = appId;
@@ -36,6 +57,7 @@ public sealed class YoudaoTranslationProvider : ITranslationProvider
     _domain = string.IsNullOrWhiteSpace(domain) ? null : domain.Trim();
     _rejectFallback = rejectFallback;
     _httpClient = httpClient ?? SharedHttp;
+    _rateLimitRetryDelaysMs = rateLimitRetryDelaysMs ?? DefaultRateLimitRetryDelaysMs;
   }
 
   public string Id => "youdao";
@@ -54,10 +76,18 @@ public sealed class YoudaoTranslationProvider : ITranslationProvider
     var ydFrom = MapLang(from, isFrom: true);
     var ydTo = MapLang(to, isFrom: false);
 
-    int[] rateLimitRetryDelaysMs = [350, 700, 1100];
     for (var attempt = 0; ; attempt++)
     {
       ct.ThrowIfCancellationRequested();
+      var waitUntilTicks = Volatile.Read(ref _nextAllowedRequestTicksUtc);
+      var remainingTicks = waitUntilTicks - DateTime.UtcNow.Ticks;
+      if (remainingTicks > 0)
+      {
+        var delayMs = (int)Math.Min(3000, remainingTicks / TimeSpan.TicksPerMillisecond);
+        if (delayMs > 0)
+          await Task.Delay(delayMs, ct);
+      }
+
       var salt = Guid.NewGuid().ToString("N");
       var curtime = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
       var sign = ComputeV3Sign(_appId, _appSecret, q, salt, curtime);
@@ -87,19 +117,32 @@ public sealed class YoudaoTranslationProvider : ITranslationProvider
         Content = content,
       };
 
-      using var resp = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
-      var json = await resp.Content.ReadAsStringAsync(ct);
-
-      if (!resp.IsSuccessStatusCode)
-        throw new InvalidOperationException($"Youdao HTTP {(int)resp.StatusCode}: {json}");
+      HttpResponseMessage resp;
+      string json;
+      try
+      {
+        resp = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+        using (resp)
+        {
+          json = await resp.Content.ReadAsStringAsync(ct);
+          if (!resp.IsSuccessStatusCode)
+            throw new InvalidOperationException($"Youdao HTTP {(int)resp.StatusCode}: {json}");
+        }
+      }
+      catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+      {
+        throw new TimeoutException("Youdao translation request timed out.", ex);
+      }
 
       var dto = JsonSerializer.Deserialize<YoudaoResponse>(json);
       if (dto is null)
         throw new InvalidOperationException($"Youdao response parse failed. raw={NormalizeForError(json)}");
 
-      if (string.Equals(dto.ErrorCode, "411", StringComparison.OrdinalIgnoreCase) && attempt < rateLimitRetryDelaysMs.Length)
+      if (string.Equals(dto.ErrorCode, "411", StringComparison.OrdinalIgnoreCase) && attempt < _rateLimitRetryDelaysMs.Length)
       {
-        await Task.Delay(rateLimitRetryDelaysMs[attempt], ct);
+        var backoffMs = _rateLimitRetryDelaysMs[attempt];
+        Volatile.Write(ref _nextAllowedRequestTicksUtc, DateTime.UtcNow.AddMilliseconds(backoffMs).Ticks);
+        await Task.Delay(backoffMs, ct);
         continue;
       }
 

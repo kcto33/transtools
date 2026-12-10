@@ -138,6 +138,25 @@ public sealed class TranslationServiceTests
   }
 
   [Fact]
+  public async Task TranslateAsync_BatchesSingleNewlineProseIntoOneRequest_WhilePreservingCommandsAndBlankLines()
+  {
+    var settings = new SettingsService();
+    var paragraph = "Line one of a paragraph\nLine two of a paragraph\nLine three of a paragraph";
+    var provider = new StubTranslationProvider(new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+      [paragraph] = "段落第一行\n段落第二行\n段落第三行",
+      ["Second paragraph"] = "第二段",
+    });
+    var service = new TranslationService(settings, () => provider);
+
+    var source = paragraph + "\n\ndotnet build\nSecond paragraph";
+    var translated = await service.TranslateAsync(source, "auto", "zh-Hans", CancellationToken.None);
+
+    Assert.Equal("段落第一行\n段落第二行\n段落第三行\n\ndotnet build\n第二段", translated);
+    Assert.Equal(new[] { paragraph, "Second paragraph" }, provider.Requests);
+  }
+
+  [Fact]
   public void CreateProvider_CarriesYoudaoDomainSettings_IntoProvider()
   {
     var settings = new SettingsService();

@@ -76,6 +76,7 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
   private BitmapSource? _capturedScreen;
   private BitmapSource? _selectedImage;
   private ScreenshotAnnotationSession? _annotationSession;
+  private readonly WinRect? _explicitTargetBoundsPx;
   private WinRect _virtualScreenPx;
   private double _dpiScaleX = 1.0;
   private double _dpiScaleY = 1.0;
@@ -100,7 +101,8 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
     BitmapSource? initialCapturedScreen,
     SharedAccessService? sharedAccess,
     Action<string, WinRect>? onOcrTranslateRequested = null,
-    Action<string, WinRect>? onOcrLookupRequested = null)
+    Action<string, WinRect>? onOcrLookupRequested = null,
+    WinRect? targetBoundsPx = null)
   {
     _settings = settings;
     _sharedAccess = sharedAccess;
@@ -109,6 +111,7 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
     _onOcrTranslateRequested = onOcrTranslateRequested;
     _onOcrLookupRequested = onOcrLookupRequested;
     _capturedScreen = initialCapturedScreen;
+    _explicitTargetBoundsPx = targetBoundsPx;
     InitializeComponent();
 
     if (_capturedScreen is not null)
@@ -148,7 +151,7 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
 
   private void OnLoaded(object sender, RoutedEventArgs e)
   {
-    _virtualScreenPx = ScreenMetricsService.GetVirtualScreenBoundsPx();
+    _virtualScreenPx = ResolveOverlayTargetBoundsPx();
     if (_capturedScreen is null)
     {
       var hiddenForCapture = false;
@@ -196,7 +199,19 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
     _ocrCts?.Cancel();
     _ocrCts?.Dispose();
     _ocrCts = null;
+    var hadCapturedScreen = _capturedScreen is not null;
+    _capturedScreen = null;
+    _selectedImage = null;
+    _annotationSession?.ClearAnnotations();
+    _annotationSession = null;
+    BackgroundImage.Source = null;
+    SelectedImagePreview.Source = null;
+    DarkOverlay.Data = null;
     base.OnClosed(e);
+    if (hadCapturedScreen)
+    {
+      MemoryReclaimService.ScheduleReclaim();
+    }
   }
 
   internal static Rect CalculateOverlayBoundsDip(WinRect virtualScreenPx, double dpiScaleX, double dpiScaleY)
@@ -220,7 +235,7 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
     _isSyncingOverlayBounds = true;
     try
     {
-      _virtualScreenPx = ScreenMetricsService.GetVirtualScreenBoundsPx();
+      _virtualScreenPx = ResolveOverlayTargetBoundsPx();
       if (IsVisible)
       {
         ScreenMetricsService.PositionWindowAtPixelBounds(this, _virtualScreenPx);
@@ -252,6 +267,13 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
     {
       _isSyncingOverlayBounds = false;
     }
+  }
+
+  private WinRect ResolveOverlayTargetBoundsPx()
+  {
+    return _explicitTargetBoundsPx is { Width: > 0, Height: > 0 } explicitBounds
+      ? explicitBounds
+      : ScreenMetricsService.GetOverlayTargetBoundsPx();
   }
 
   private DpiScale GetActiveOverlayDpiScale(WinRect virtualScreenPx)

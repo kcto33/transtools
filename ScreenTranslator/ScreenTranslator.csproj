@@ -11,7 +11,7 @@
     <AssemblyName>transtools</AssemblyName>
     <Product>transtools</Product>
     <Title>transtools</Title>
-    <Version>1.0.16</Version>
+    <Version>1.0.17</Version>
     <ApplicationIcon>Assets\tray.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>

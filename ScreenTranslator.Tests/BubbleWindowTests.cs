@@ -93,6 +93,50 @@ public sealed class BubbleWindowTests
   }
 
   [Fact]
+  public void BubbleWindow_ExpandsCleanlyFromPlaceholderToMultiLineTranslation()
+  {
+    WpfTestThread.Run(() =>
+    {
+      var screen = Screen.PrimaryScreen!;
+      var bubble = new BubbleWindow(screen, new BubbleSettings());
+      try
+      {
+        var anchor = new Rectangle(screen.WorkingArea.Left + 240, screen.WorkingArea.Top + 240, 180, 120);
+        bubble.ShowPlaceholder(anchor, "Extracting text...");
+        Drain(bubble.Dispatcher);
+
+        var placeholderWidth = bubble.ActualWidth;
+        var placeholderHeight = bubble.ActualHeight;
+        Assert.Equal(SizeToContent.WidthAndHeight, bubble.SizeToContent);
+
+        bubble.SetLoadingStatus("Translating…");
+        Drain(bubble.Dispatcher);
+        Assert.Equal("Translating…", ((TextBlock)bubble.FindName("LoadingStatusText")).Text);
+
+        var longTranslation = string.Join(
+          Environment.NewLine,
+          [
+            "在每次迭代中，布伦特方法使用插值曲线来逼近函数。",
+            "在第一次迭代中，它是两个端点的线性插值。",
+            "在随后的迭代中，该算法使用最后三个点的反二次拟合以获得更高的精度。",
+            "插值曲线与 x 轴的截距被作为根的猜测值。",
+          ]);
+        bubble.SetTranslation(anchor, longTranslation, "Original English paragraph", sourceLanguage: "en", targetLanguage: "zh-Hans");
+        Drain(bubble.Dispatcher);
+
+        Assert.Equal(SizeToContent.WidthAndHeight, bubble.SizeToContent);
+        Assert.Equal(longTranslation, ((TextBlock)bubble.FindName("TranslationText")).Text);
+        Assert.True(bubble.ActualWidth > placeholderWidth + 60, $"Expected bubble width to expand beyond placeholder ({placeholderWidth:F1}), actual: {bubble.ActualWidth:F1}");
+        Assert.True(bubble.ActualHeight > placeholderHeight + 20, $"Expected bubble height to expand beyond placeholder ({placeholderHeight:F1}), actual: {bubble.ActualHeight:F1}");
+      }
+      finally
+      {
+        bubble.Close();
+      }
+    });
+  }
+
+  [Fact]
   public async Task ClipboardThread_TrySetAndGetUnicodeText_RoundTripsQuickly()
   {
     var sample = "灵动岛复制测试 · Dynamic Island " + Guid.NewGuid().ToString("N");

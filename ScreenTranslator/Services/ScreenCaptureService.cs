@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -14,6 +15,8 @@ namespace ScreenTranslator.Services;
 internal static class ScreenCaptureService
 {
   private const double ScreenCaptureDpi = 96.0;
+  private const long MemoryPressureThresholdBytes = 1024 * 1024;
+  private static readonly ConditionalWeakTable<BitmapSource, NativeMemoryPressureLease> NativePressureLeases = new();
 
   internal static IReadOnlyList<WinRect> ResolveMonitorCaptureRects(
     WinRect targetBounds,
@@ -158,6 +161,7 @@ internal static class ScreenCaptureService
       if (interopBitmap.CanFreeze)
       {
         interopBitmap.Freeze();
+        TrackNativeMemoryPressure(interopBitmap, totalBytes);
         return interopBitmap;
       }
 
@@ -221,6 +225,30 @@ internal static class ScreenCaptureService
     finally
     {
       bitmap.UnlockBits(bitmapData);
+    }
+  }
+
+  private static void TrackNativeMemoryPressure(BitmapSource source, long bytes)
+  {
+    if (bytes < MemoryPressureThresholdBytes)
+      return;
+
+    NativePressureLeases.Add(source, new NativeMemoryPressureLease(bytes));
+  }
+
+  private sealed class NativeMemoryPressureLease
+  {
+    private readonly long _bytes;
+
+    public NativeMemoryPressureLease(long bytes)
+    {
+      _bytes = bytes;
+      GC.AddMemoryPressure(bytes);
+    }
+
+    ~NativeMemoryPressureLease()
+    {
+      GC.RemoveMemoryPressure(_bytes);
     }
   }
 }

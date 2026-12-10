@@ -280,7 +280,7 @@ public sealed class SelectionFlowController
           bubble.SetTranslation(rectPx, translated, text, sourceLanguage: _settings.Settings.DefaultFrom, targetLanguage: _settings.Settings.DefaultTo);
       }
     }
-    catch (OperationCanceledException)
+    catch (OperationCanceledException) when (ct.IsCancellationRequested)
     {
       // ignore
     }
@@ -303,7 +303,13 @@ public sealed class SelectionFlowController
     return ShowTextTranslationAsync(text, anchorRectPx, CancellationToken.None);
   }
 
-  public async Task TranslateImageAsync(BitmapSource image, Rectangle anchorRectPx)
+  public Task TranslateImageAsync(BitmapSource image, Rectangle anchorRectPx) =>
+    TranslateImageAsync(image, anchorRectPx, extractTextAsync: null);
+
+  internal async Task TranslateImageAsync(
+    BitmapSource image,
+    Rectangle anchorRectPx,
+    Func<BitmapSource, CancellationToken, Task<string>>? extractTextAsync)
   {
     if (image is null)
       return;
@@ -315,13 +321,17 @@ public sealed class SelectionFlowController
     var screen = Screen.FromRectangle(anchorRectPx);
     _bubble?.Close();
     _bubble = new BubbleWindow(screen, _settings.Settings.Bubble, RetranslateBubbleTextAsync);
-    _bubble.ShowPlaceholder(anchorRectPx);
+    _bubble.ShowPlaceholder(
+      anchorRectPx,
+      LocalizationService.GetString("Screenshot_Status_OcrRunning", "Extracting text..."));
     var bubble = _bubble;
 
     var text = string.Empty;
     try
     {
-      text = await ScreenshotOverlayWindow.ExtractBestTextFromImageAsync(image, _settings.Settings, _settings.SharedAccess, ct);
+      text = extractTextAsync is not null
+        ? await extractTextAsync(image, ct)
+        : await ScreenshotOverlayWindow.ExtractBestTextFromImageAsync(image, _settings.Settings, _settings.SharedAccess, ct);
       if (string.IsNullOrWhiteSpace(text))
       {
         if (!ct.IsCancellationRequested && bubble.IsVisible)
@@ -332,11 +342,16 @@ public sealed class SelectionFlowController
         return;
       }
 
+      if (!ct.IsCancellationRequested && bubble.IsVisible)
+      {
+        bubble.SetLoadingStatus(LocalizationService.GetString("Bubble_Translating", "Translating…"));
+      }
+
       var translated = await _translation.TranslateAsync(text, _settings.Settings.DefaultFrom, _settings.Settings.DefaultTo, ct);
       if (!ct.IsCancellationRequested && bubble.IsVisible)
         bubble.SetTranslation(anchorRectPx, translated, text, sourceLanguage: _settings.Settings.DefaultFrom, targetLanguage: _settings.Settings.DefaultTo);
     }
-    catch (OperationCanceledException)
+    catch (OperationCanceledException) when (ct.IsCancellationRequested)
     {
       // ignore
     }
@@ -392,7 +407,7 @@ public sealed class SelectionFlowController
       if (!ct.IsCancellationRequested && bubble.IsVisible)
         bubble.SetTranslation(anchorRect, translated, text, sourceLanguage: _settings.Settings.DefaultFrom, targetLanguage: _settings.Settings.DefaultTo);
     }
-    catch (OperationCanceledException)
+    catch (OperationCanceledException) when (ct.IsCancellationRequested)
     {
       // ignore
     }

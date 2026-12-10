@@ -49,6 +49,7 @@ public sealed class ScreenshotController
   private readonly Func<AppSettings, WinRect, double, double, Action<BitmapSource, WinRect, double, double>, IScreenshotRegionSession> _longScreenshotFactory;
   private readonly Func<AppSettings, WinRect, double, double, Action<BitmapSource, WinRect, double, double>, IScreenshotRegionSession> _gifRecordingFactory;
   private readonly Func<Task<BitmapSource?>> _overlayBackgroundCaptureAsync;
+  private WinRect? _lastCapturedOverlayBoundsPx;
   private IScreenshotOverlaySessionWindow? _overlayWindow;
   private IScreenshotFreeformWindow? _freeformWindow;
   private IScreenshotRegionSession? _longScreenshotSession;
@@ -79,14 +80,20 @@ public sealed class ScreenshotController
         initialCapturedScreen,
         sharedAccess: sharedAccess,
         onOcrTranslateRequested: _onTranslateTextRequested is null ? null : (text, rect) => _onTranslateTextRequested(text, rect),
-        onOcrLookupRequested: _onLookupTextRequested is null ? null : (text, rect) => _onLookupTextRequested(text, rect));
-    _freeformFactory = (appSettings, onPinRequested) => new Windows.FreeformScreenshotWindow(
-      appSettings,
-      onPinRequested,
-      initialCapturedScreen: CaptureOverlayBackground(ScreenMetricsService.GetVirtualScreenBoundsPx()),
-      sharedAccess: sharedAccess,
-      onOcrTranslateRequested: _onTranslateTextRequested is null ? null : (text, rect) => _onTranslateTextRequested(text, rect),
-      onOcrLookupRequested: _onLookupTextRequested is null ? null : (text, rect) => _onLookupTextRequested(text, rect));
+        onOcrLookupRequested: _onLookupTextRequested is null ? null : (text, rect) => _onLookupTextRequested(text, rect),
+        targetBoundsPx: _lastCapturedOverlayBoundsPx);
+    _freeformFactory = (appSettings, onPinRequested) =>
+    {
+      var targetBounds = ScreenMetricsService.GetOverlayTargetBoundsPx();
+      return new Windows.FreeformScreenshotWindow(
+        appSettings,
+        onPinRequested,
+        initialCapturedScreen: CaptureOverlayBackground(targetBounds),
+        sharedAccess: sharedAccess,
+        onOcrTranslateRequested: _onTranslateTextRequested is null ? null : (text, rect) => _onTranslateTextRequested(text, rect),
+        onOcrLookupRequested: _onLookupTextRequested is null ? null : (text, rect) => _onLookupTextRequested(text, rect),
+        targetBoundsPx: targetBounds);
+    };
     _longScreenshotFactory = (appSettings, region, dpiScaleX, dpiScaleY, onPinRequested) =>
       new LongScreenshotSessionCoordinator(appSettings, region, dpiScaleX, dpiScaleY, onPinRequested);
     _gifRecordingFactory = (appSettings, region, dpiScaleX, dpiScaleY, _) =>
@@ -272,16 +279,14 @@ public sealed class ScreenshotController
   {
     WpfApplication.Current.Dispatcher.Invoke(() =>
     {
+      var targetDpi = ScreenMetricsService.GetDpiScaleForBounds(region, dpiScaleX, dpiScaleY);
       var pinWindow = new Windows.PinWindow();
       pinWindow.SetExternalActions(
         _onTranslateImageRequested,
         _onLookupImageRequested,
         (img, ct) => Windows.ScreenshotOverlayWindow.ExtractBestTextFromImageAsync(img, _settings, _sharedAccess, ct));
-      pinWindow.SetImage(image, dpiScaleX, dpiScaleY);
-
-      // Position at the selection location (convert physical pixels to DIPs)
-      pinWindow.Left = region.X / dpiScaleX;
-      pinWindow.Top = region.Y / dpiScaleY;
+      pinWindow.SetInitialPixelRegion(region);
+      pinWindow.SetImage(image, targetDpi.DpiScaleX, targetDpi.DpiScaleY);
 
       pinWindow.Closed += (_, _) => _pinWindows.Remove(pinWindow);
       _pinWindows.Add(pinWindow);
@@ -324,7 +329,15 @@ public sealed class ScreenshotController
       if (snapshot is null)
         throw new LookupException("Lookup_CaptureFailed");
 
-      var overlay = new Windows.ScreenshotOverlayWindow(_settings, (_, _, _, _) => { }, initialCapturedScreen: snapshot);
+      var overlay = new Windows.ScreenshotOverlayWindow(
+        _settings,
+        (_, _, _, _) => { },
+        onFreeformRequested: null,
+        onLongScreenshotRequested: null,
+        onGifRecordingRequested: null,
+        initialCapturedScreen: snapshot,
+        sharedAccess: _sharedAccess,
+        targetBoundsPx: _lastCapturedOverlayBoundsPx);
       return await overlay.SelectForLookupAsync(ct);
     }
     finally
@@ -403,9 +416,11 @@ public sealed class ScreenshotController
       _overlayWindow is not null || _freeformWindow is not null || _overlayStartTask is { IsCompleted: false });
   }
 
-  private static Task<BitmapSource?> CaptureInitialOverlayBackgroundAsync()
+  private Task<BitmapSource?> CaptureInitialOverlayBackgroundAsync()
   {
-    return Task.Run(() => (BitmapSource?)CaptureOverlayBackground(ScreenMetricsService.GetVirtualScreenBoundsPx()));
+    var targetBounds = ScreenMetricsService.GetOverlayTargetBoundsPx();
+    _lastCapturedOverlayBoundsPx = targetBounds;
+    return Task.Run(() => (BitmapSource?)CaptureOverlayBackground(targetBounds));
   }
 
   internal static Task WarmUpCaptureAsync(CancellationToken ct)
@@ -413,7 +428,7 @@ public sealed class ScreenshotController
     return Task.Run(() =>
     {
       ct.ThrowIfCancellationRequested();
-      var bounds = ScreenMetricsService.GetVirtualScreenBoundsPx();
+      var bounds = ScreenMetricsService.GetOverlayTargetBoundsPx();
       _ = CaptureOverlayBackground(new WinRect(bounds.Left, bounds.Top, 1, 1));
     }, ct);
   }

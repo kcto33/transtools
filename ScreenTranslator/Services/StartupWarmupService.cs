@@ -27,6 +27,7 @@ internal static class StartupWarmupService
       DispatcherPriority.ApplicationIdle, ct).Task);
 
     await Task.WhenAll(captureWarmup, clipboardWarmup);
+    MemoryReclaimService.ScheduleReclaim(600);
   }
 
   internal static void WarmUpWindow(Window window)
@@ -35,7 +36,7 @@ internal static class StartupWarmupService
     {
       window.ShowActivated = false;
       new WindowInteropHelper(window).EnsureHandle();
-      var bounds = ScreenMetricsService.GetVirtualScreenBoundsPx();
+      var bounds = ScreenMetricsService.GetOverlayTargetBoundsPx();
       var dpi = ScreenMetricsService.GetDpiScale(window);
       var size = new System.Windows.Size(bounds.Width / dpi.DpiScaleX, bounds.Height / dpi.DpiScaleY);
       window.Width = size.Width;

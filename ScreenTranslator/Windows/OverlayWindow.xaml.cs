@@ -31,15 +31,28 @@ public partial class OverlayWindow : Window
   protected override void OnSourceInitialized(EventArgs e)
   {
     base.OnSourceInitialized(e);
-    _dpi = VisualTreeHelper.GetDpi(this);
 
-    // Force exact pixel bounds using SetWindowPos.
+    // Move to the target monitor's exact physical bounds FIRST so Windows resolves the true monitor DPI.
     var hwnd = new WindowInteropHelper(this).Handle;
     var b = _screen.Bounds;
     NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, b.Left, b.Top, b.Width, b.Height,
       NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+    _dpi = ScreenMetricsService.GetDpiScale(this);
 
     SelectionRect.Visibility = Visibility.Collapsed;
+  }
+
+  protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+  {
+    base.OnDpiChanged(oldDpi, newDpi);
+    _dpi = newDpi;
+    var hwnd = new WindowInteropHelper(this).Handle;
+    if (hwnd != IntPtr.Zero)
+    {
+      var b = _screen.Bounds;
+      NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, b.Left, b.Top, b.Width, b.Height,
+        NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+    }
   }
 
   private void OnLoaded(object sender, RoutedEventArgs e)
