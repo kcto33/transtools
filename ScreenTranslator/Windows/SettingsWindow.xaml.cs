@@ -39,6 +39,7 @@ public partial class SettingsWindow : Window
   private readonly Func<string, string?>? _applyHotkey;
   private readonly Func<string, string?>? _applyPasteHistoryHotkey;
   private readonly Func<string, string?>? _applyScreenshotHotkey;
+  private readonly Func<string, string?>? _applyPinClickThroughHotkey;
   private readonly Func<string, string?>? _applyFloatingNoteHotkey;
   private readonly Func<string, string?>? _applyLookupHotkey;
   private readonly Func<string, string?>? _applyLookupVoiceHotkey;
@@ -138,7 +139,8 @@ public partial class SettingsWindow : Window
     Action? resumeHotkeys,
     Func<string, string?>? applyLookupHotkey,
     Func<string, string?>? applyLookupVoiceHotkey,
-    LookupLatencyTracker? lookupLatency)
+    LookupLatencyTracker? lookupLatency,
+    Func<string, string?>? applyPinClickThroughHotkey = null)
   {
     InitializeComponent();
     TrySetWindowIcon();
@@ -147,6 +149,7 @@ public partial class SettingsWindow : Window
     _applyHotkey = applyHotkey;
     _applyPasteHistoryHotkey = applyPasteHistoryHotkey;
     _applyScreenshotHotkey = applyScreenshotHotkey;
+    _applyPinClickThroughHotkey = applyPinClickThroughHotkey;
     _applyFloatingNoteHotkey = applyFloatingNoteHotkey;
     _applyLookupHotkey = applyLookupHotkey;
     _applyLookupVoiceHotkey = applyLookupVoiceHotkey;
@@ -295,6 +298,7 @@ public partial class SettingsWindow : Window
     (HotkeyText, "Settings_HotkeyTranslate"),
     (PasteHistoryHotkeyText, "Settings_HotkeyPasteHistory"),
     (ScreenshotHotkeyText, "Settings_HotkeyScreenshot"),
+    (PinClickThroughHotkeyText, "Settings_HotkeyPinClickThrough"),
     (FloatingNoteHotkeyText, "Settings_HotkeyFloatingNote"),
     (LookupHotkeyText, "Lookup_Config_Hotkey"),
     (LookupVoiceHotkeyText, "Lookup_Config_VoiceHotkey"),
@@ -719,6 +723,9 @@ public partial class SettingsWindow : Window
     ScreenshotHotkeyText.Text = string.IsNullOrWhiteSpace(_settings.Settings.ScreenshotHotkey)
       ? "Ctrl+Alt+S"
       : _settings.Settings.ScreenshotHotkey;
+    PinClickThroughHotkeyText.Text = string.IsNullOrWhiteSpace(_settings.Settings.PinClickThroughHotkey)
+      ? "Ctrl+Alt+P"
+      : _settings.Settings.PinClickThroughHotkey;
     FloatingNoteHotkeyText.Text = string.IsNullOrWhiteSpace(_settings.Settings.FloatingNoteHotkey)
       ? "Ctrl+Alt+N"
       : _settings.Settings.FloatingNoteHotkey;
@@ -1079,6 +1086,10 @@ public partial class SettingsWindow : Window
     if (string.IsNullOrWhiteSpace(screenshotHotkeyValue))
       screenshotHotkeyValue = "Ctrl+Alt+S";
 
+    var pinClickThroughHotkeyValue = (PinClickThroughHotkeyText.Text ?? string.Empty).Trim();
+    if (string.IsNullOrWhiteSpace(pinClickThroughHotkeyValue))
+      pinClickThroughHotkeyValue = "Ctrl+Alt+P";
+
     var floatingNoteHotkeyValue = (FloatingNoteHotkeyText.Text ?? string.Empty).Trim();
     if (string.IsNullOrWhiteSpace(floatingNoteHotkeyValue))
       floatingNoteHotkeyValue = "Ctrl+Alt+N";
@@ -1091,6 +1102,7 @@ public partial class SettingsWindow : Window
       (Value: hotkeyValue, Previous: _settings.Settings.Hotkey, Apply: _applyHotkey, Error: "Msg_HotkeyApplyFailed"),
       (Value: pasteHotkeyValue, Previous: _settings.Settings.PasteHistoryHotkey, Apply: _applyPasteHistoryHotkey, Error: "Msg_PasteHotkeyApplyFailed"),
       (Value: screenshotHotkeyValue, Previous: _settings.Settings.ScreenshotHotkey, Apply: _applyScreenshotHotkey, Error: "Msg_ScreenshotHotkeyApplyFailed"),
+      (Value: pinClickThroughHotkeyValue, Previous: _settings.Settings.PinClickThroughHotkey, Apply: _applyPinClickThroughHotkey, Error: "Msg_PinClickThroughHotkeyApplyFailed"),
       (Value: floatingNoteHotkeyValue, Previous: _settings.Settings.FloatingNoteHotkey, Apply: _applyFloatingNoteHotkey, Error: "Msg_FloatingNoteHotkeyApplyFailed"),
       (Value: lookupHotkey, Previous: lookup.Hotkey, Apply: _applyLookupHotkey, Error: "Lookup_ApplyShortcutFailed"),
       (Value: voiceHotkey, Previous: lookup.VoiceHotkey, Apply: _applyLookupVoiceHotkey, Error: "Lookup_ApplyShortcutFailed"),
@@ -1142,6 +1154,7 @@ public partial class SettingsWindow : Window
     _settings.Settings.Hotkey = hotkeyValue;
     _settings.Settings.PasteHistoryHotkey = pasteHotkeyValue;
     _settings.Settings.ScreenshotHotkey = screenshotHotkeyValue;
+    _settings.Settings.PinClickThroughHotkey = pinClickThroughHotkeyValue;
     _settings.Settings.FloatingNoteHotkey = floatingNoteHotkeyValue;
     lookup.Hotkey = lookupHotkey;
     lookup.VoiceHotkey = voiceHotkey;

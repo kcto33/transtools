@@ -24,6 +24,7 @@
         <MenuItem x:Name="TranslateMenuItem" Header="{DynamicResource PinMenu_Translate}" Click="TranslateMenuItem_Click" />
         <MenuItem x:Name="LookupMenuItem" Header="{DynamicResource PinMenu_Lookup}" Click="LookupMenuItem_Click" />
         <Separator />
+        <MenuItem x:Name="ClickThroughMenuItem" Header="{DynamicResource PinMenu_ClickThrough}" InputGestureText="Ctrl+T" Click="ClickThroughMenuItem_Click" />
         <MenuItem x:Name="ResetOpacityMenuItem" Header="{DynamicResource PinMenu_ResetOpacity}" Click="ResetOpacityMenuItem_Click" />
         <MenuItem Header="{DynamicResource PinMenu_Close}" Click="CloseMenuItem_Click" />
       </ContextMenu>

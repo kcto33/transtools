@@ -47,10 +47,16 @@ public partial class PinWindow : Window
   private double _zoom = 1.0;
   private double _fitZoom = 1.0;
   private bool _isRunningOcr;
+  private bool _isClickThrough;
+  private double _opacityBeforeClickThrough = 1.0;
   private bool _isClosed;
   private Action<BitmapSource, WinRect>? _onTranslateRequested;
   private Action<BitmapSource, WinRect>? _onLookupRequested;
   private Func<BitmapSource, CancellationToken, Task<string>>? _ocrImageAsync;
+
+  public bool IsClickThrough => _isClickThrough;
+
+  public event EventHandler<bool>? ClickThroughChanged;
 
   public PinWindow()
   {
@@ -116,11 +122,82 @@ public partial class PinWindow : Window
     return Math.Round(Math.Clamp(safeCurrent + delta, MinWindowOpacity, 1.0), 2, MidpointRounding.AwayFromZero);
   }
 
+  internal static int ApplyClickThroughExStyle(int exStyle, bool enabled)
+  {
+    return enabled
+      ? exStyle | NativeMethods.WS_EX_TRANSPARENT
+      : exStyle & ~NativeMethods.WS_EX_TRANSPARENT;
+  }
+
+  public void SetClickThrough(bool enabled)
+  {
+    if (_isClosed || _isClickThrough == enabled)
+    {
+      return;
+    }
+
+    _isClickThrough = enabled;
+    if (_hwnd != IntPtr.Zero)
+    {
+      var ex = NativeMethods.GetWindowLong(_hwnd, NativeMethods.GWL_EXSTYLE);
+      var updated = ApplyClickThroughExStyle(ex, enabled);
+      NativeMethods.SetWindowLong(_hwnd, NativeMethods.GWL_EXSTYLE, updated);
+      NativeMethods.SetWindowPos(
+        _hwnd,
+        IntPtr.Zero,
+        0,
+        0,
+        0,
+        0,
+        NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
+    }
+
+    if (enabled)
+    {
+      _opacityBeforeClickThrough = Opacity;
+      if (Opacity > 0.85)
+      {
+        Opacity = 0.70;
+      }
+
+      CloseButton.Visibility = Visibility.Collapsed;
+      ShowStatusBadge(LocalizationService.GetString("PinStatus_ClickThroughOn", "Click-through enabled (restore from tray)"));
+    }
+    else
+    {
+      Opacity = Math.Clamp(_opacityBeforeClickThrough, MinWindowOpacity, 1.0);
+      ShowStatusBadge(LocalizationService.GetString("PinStatus_ClickThroughOff", "Click-through disabled"));
+    }
+
+    ClickThroughChanged?.Invoke(this, enabled);
+  }
+
   private void OnKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
   {
     if (e.Key == Key.Escape)
     {
       Close();
+      e.Handled = true;
+      return;
+    }
+
+    if (Keyboard.Modifiers == ModifierKeys.Control)
+    {
+      if (e.Key == Key.T)
+      {
+        SetClickThrough(!_isClickThrough);
+        e.Handled = true;
+      }
+      else if (e.Key == Key.C)
+      {
+        CopyMenuItem_Click(this, new RoutedEventArgs());
+        e.Handled = true;
+      }
+      else if (e.Key == Key.S)
+      {
+        SaveMenuItem_Click(this, new RoutedEventArgs());
+        e.Handled = true;
+      }
     }
   }
 
@@ -130,7 +207,7 @@ public partial class PinWindow : Window
 
     _hwnd = new WindowInteropHelper(this).Handle;
     var ex = NativeMethods.GetWindowLong(_hwnd, NativeMethods.GWL_EXSTYLE);
-    ex |= NativeMethods.WS_EX_TOOLWINDOW;
+    ex = ApplyClickThroughExStyle(ex | NativeMethods.WS_EX_TOOLWINDOW, _isClickThrough);
     NativeMethods.SetWindowLong(_hwnd, NativeMethods.GWL_EXSTYLE, ex);
 
     ApplyInitialPixelPosition();
@@ -490,6 +567,11 @@ public partial class PinWindow : Window
     }
 
     _onLookupRequested(_imageSource, GetWindowBoundsPx());
+  }
+
+  private void ClickThroughMenuItem_Click(object sender, RoutedEventArgs e)
+  {
+    SetClickThrough(!_isClickThrough);
   }
 
   private void ResetOpacityMenuItem_Click(object sender, RoutedEventArgs e)

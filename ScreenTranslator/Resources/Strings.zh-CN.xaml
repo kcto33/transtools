@@ -514,4 +514,17 @@ Paste history preview</sys:String>
   <sys:String x:Key="Lookup_History">历史</sys:String>
   <sys:String x:Key="Lookup_HistoryTitle">最近查询</sys:String>
   <sys:String x:Key="Lookup_HistoryImagesLabel">{0} 张截图</sys:String>
+
+  <sys:String x:Key="TrayMenu_PinClipboard">剪贴板贴图</sys:String>
+  <sys:String x:Key="TrayMenu_RestoreClickThrough">恢复穿透贴图 ({0})</sys:String>
+  <sys:String x:Key="Tray_Status_ClipboardNoImage">剪贴板中暂无可贴图的图片。</sys:String>
+  <sys:String x:Key="Tray_Status_ClickThroughRestored">已恢复 {0} 个穿透贴图。</sys:String>
+  <sys:String x:Key="PinMenu_ClickThrough">鼠标穿透 (不挡操作)</sys:String>
+  <sys:String x:Key="PinStatus_ClickThroughOn">鼠标穿透已开启（按快捷键或托盘菜单可恢复）</sys:String>
+  <sys:String x:Key="PinStatus_ClickThroughOff">已退出鼠标穿透</sys:String>
+  <sys:String x:Key="Settings_HotkeyPinClickThrough">贴图穿透切换快捷键</sys:String>
+  <sys:String x:Key="Msg_PinClickThroughHotkeyApplyFailed">应用贴图穿透快捷键失败：{0}</sys:String>
+  <sys:String x:Key="Screenshot_Tooltip_Translate">翻译选区文字</sys:String>
+  <sys:String x:Key="Screenshot_Loupe_Hint">按 C 复制色值</sys:String>
+  <sys:String x:Key="Screenshot_Status_ColorCopied">已复制色值 {0}</sys:String>
 </ResourceDictionary>

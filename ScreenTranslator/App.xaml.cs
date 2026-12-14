@@ -11,6 +11,7 @@ public partial class App : System.Windows.Application
   private const int FloatingNoteHotkeyId = 0xBEEC;
   private const int LookupHotkeyId = 0xBEEB;
   private const int LookupVoiceHotkeyId = 0xBEEA;
+  private const int PinClickThroughHotkeyId = 0xBEE9;
 
   private bool _hotkeysSuppressed;
   private readonly CancellationTokenSource _startupWarmupCts = new();
@@ -59,7 +60,8 @@ public partial class App : System.Windows.Application
       UpdateClipboardHistoryMaxItems, SuspendHotkeys, ResumeHotkeys,
       hotkey => ApplyHotkey(hotkey, LookupHotkeyId),
       hotkey => ApplyHotkey(hotkey, LookupVoiceHotkeyId),
-      _lookupLatency, _updates);
+      _lookupLatency, _updates,
+      hotkey => ApplyHotkey(hotkey, PinClickThroughHotkeyId));
 
     _tray = new Services.TrayService(_settings);
     _lookup = new LookupController(_settings, _clipboardHistory, _screenshotController, _tray.ShowStatus, _lookupLatency);
@@ -77,6 +79,27 @@ public partial class App : System.Windows.Application
       if (_screenshotController is not null)
       {
         await _screenshotController.StartScreenshotAsync();
+      }
+    };
+    _tray.GetClickThroughPinCount = () => _screenshotController?.ClickThroughPinCount ?? 0;
+    _tray.PinFromClipboardRequested += (_, _) =>
+    {
+      if (_screenshotController is not null && !_screenshotController.PinFromClipboard())
+      {
+        _tray.ShowStatus(LocalizationService.GetString("Tray_Status_ClipboardNoImage", "No image in clipboard to pin."));
+      }
+    };
+    _tray.RestoreClickThroughPinsRequested += (_, _) =>
+    {
+      if (_screenshotController is not null)
+      {
+        var restored = _screenshotController.RestoreClickThroughPins();
+        if (restored > 0)
+        {
+          _tray.ShowStatus(string.Format(
+            LocalizationService.GetString("Tray_Status_ClickThroughRestored", "Restored {0} click-through pin(s)."),
+            restored));
+        }
       }
     };
     _tray.ExitRequested += (_, _) => Shutdown();
@@ -115,6 +138,10 @@ public partial class App : System.Windows.Application
       {
         var hotkey = LookupSettings.GetHotkey(_settings.Settings.Lookup.VoiceHotkey, LookupSettings.DefaultVoiceHotkey);
         await _lookup.StartVoiceAsync(HotkeyService.GetHeldKeyCheck(hotkey));
+      }
+      else if (id == PinClickThroughHotkeyId)
+      {
+        _screenshotController?.ToggleAllPinClickThrough();
       }
     };
     TryRegisterStartupHotkeys();
@@ -216,6 +243,14 @@ public partial class App : System.Windows.Application
     {
       try { _hotkeys?.RegisterHotkey("Ctrl+Alt+N", FloatingNoteHotkeyId); } catch { }
       System.Windows.MessageBox.Show($"Floating note hotkey registration failed: {ex.Message}", "transtools");
+    }
+
+    var pinClickThroughHotkey = string.IsNullOrWhiteSpace(_settings?.Settings.PinClickThroughHotkey)
+      ? "Ctrl+Alt+P"
+      : _settings!.Settings.PinClickThroughHotkey;
+    if (ApplyHotkey(pinClickThroughHotkey, PinClickThroughHotkeyId) is not null)
+    {
+      _tray?.ShowStatus(string.Format(LocalizationService.S("Lookup_HotkeyUnavailable"), pinClickThroughHotkey));
     }
 
     if (_settings is not null)

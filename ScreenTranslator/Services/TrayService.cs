@@ -20,12 +20,15 @@ public sealed class TrayService : IDisposable
   public event EventHandler? ShowPasteHistoryRequested;
   public event EventHandler? ShowFloatingNoteRequested;
   public event EventHandler? StartScreenshotRequested;
+  public event EventHandler? PinFromClipboardRequested;
+  public event EventHandler? RestoreClickThroughPinsRequested;
   public event EventHandler? ShowSettingsRequested;
   public event EventHandler? CheckForUpdatesRequested;
   public event EventHandler? ToggleAutoStartRequested;
   public event EventHandler? ToggleHotkeysRequested;
   public event EventHandler? ExitRequested;
 
+  public Func<int>? GetClickThroughPinCount { get; set; }
   public bool HotkeysEnabled { get; private set; } = true;
 
   public TrayService(SettingsService settings)
@@ -104,6 +107,30 @@ public sealed class TrayService : IDisposable
     };
     screenshotItem.Click += (_, _) => StartScreenshotRequested?.Invoke(this, EventArgs.Empty);
     menu.Items.Add(screenshotItem);
+
+    var pinClipboardItem = new Wpf.MenuItem
+    {
+      Header = LocalizationService.GetString("TrayMenu_PinClipboard", "Pin from Clipboard"),
+    };
+    pinClipboardItem.Click += (_, _) => PinFromClipboardRequested?.Invoke(this, EventArgs.Empty);
+    menu.Items.Add(pinClipboardItem);
+
+    var clickThroughCount = GetClickThroughPinCount?.Invoke() ?? 0;
+    if (clickThroughCount > 0)
+    {
+      var pinClickThroughHotkey = string.IsNullOrWhiteSpace(_settings.Settings.PinClickThroughHotkey)
+        ? "Ctrl+Alt+P"
+        : _settings.Settings.PinClickThroughHotkey.Trim();
+      var restoreClickThroughItem = new Wpf.MenuItem
+      {
+        Header = string.Format(
+          LocalizationService.GetString("TrayMenu_RestoreClickThrough", "Restore Click-Through Pins ({0})"),
+          clickThroughCount),
+        InputGestureText = gestureText ? pinClickThroughHotkey : string.Empty,
+      };
+      restoreClickThroughItem.Click += (_, _) => RestoreClickThroughPinsRequested?.Invoke(this, EventArgs.Empty);
+      menu.Items.Add(restoreClickThroughItem);
+    }
 
     var floatingNoteItem = new Wpf.MenuItem
     {

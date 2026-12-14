@@ -69,6 +69,8 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   private const double MinimumSelectionSizeDip = 10;
   private const double SelectionResizeHandleSizeDip = 12;
   private const double SelectionMoveBorderToleranceDip = 6;
+  private const int WindowClickDragThresholdPx = 5;
+  private const int LoupeGridSize = 11;
 
   private static readonly SolidColorBrush ActiveToolBackground = CreateFrozenBrush(WpfColor.FromArgb(62, 14, 165, 233));
   private static readonly SolidColorBrush ActiveToolBorder = CreateFrozenBrush(WpfColor.FromArgb(165, 56, 189, 248));
@@ -93,7 +95,16 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   private readonly Action<WinRect, double, double>? _onGifRecordingRequested;
   private readonly Action<string, WinRect>? _onOcrTranslateRequested;
   private readonly Action<string, WinRect>? _onOcrLookupRequested;
+  private readonly Action<BitmapSource, WinRect>? _onTranslateImageRequested;
+  private readonly IReadOnlyList<WinRect> _detectedWindowRects;
   private readonly List<WpfPoint> _annotationPoints = [];
+  private readonly byte[] _loupePixelBuffer = new byte[LoupeGridSize * LoupeGridSize * 4];
+  private readonly SolidColorBrush _loupeSwatchBrush = new(Colors.Black);
+  private WriteableBitmap? _loupeBitmap;
+  private WpfColor _lastSampledColor = Colors.Black;
+  private bool _hasSampledColor;
+  private WinRect? _hoveredWindowRectPx;
+  private bool _hasDraggedSelection;
 
   private WpfPoint _startPoint;
   private DrawingPoint _startPointPx;
@@ -163,7 +174,9 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     SharedAccessService? sharedAccess,
     Action<string, WinRect>? onOcrTranslateRequested = null,
     Action<string, WinRect>? onOcrLookupRequested = null,
-    WinRect? targetBoundsPx = null)
+    WinRect? targetBoundsPx = null,
+    Action<BitmapSource, WinRect>? onTranslateImageRequested = null,
+    IReadOnlyList<WinRect>? detectedWindowRects = null)
   {
     _settings = settings;
     _sharedAccess = sharedAccess;
@@ -174,6 +187,8 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     _onGifRecordingRequested = onGifRecordingRequested;
     _onOcrTranslateRequested = onOcrTranslateRequested;
     _onOcrLookupRequested = onOcrLookupRequested;
+    _onTranslateImageRequested = onTranslateImageRequested;
+    _detectedWindowRects = detectedWindowRects ?? [];
     _capturedScreen = initialCapturedScreen;
     _explicitTargetBoundsPx = targetBoundsPx;
 
@@ -181,6 +196,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
     BtnLongScreenshot.IsEnabled = _onLongScreenshotRequested is not null;
     BtnGif.IsEnabled = _onGifRecordingRequested is not null;
+    BtnTranslate.Visibility = _onTranslateImageRequested is not null ? Visibility.Visible : Visibility.Collapsed;
 
     if (_capturedScreen is not null)
     {
@@ -267,6 +283,8 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     _annotationSession = null;
     BackgroundImage.Source = null;
     SelectedImagePreview.Source = null;
+    LoupeImage.Source = null;
+    _loupeBitmap = null;
     DarkOverlay.Data = null;
     base.OnClosed(e);
     if (hadCapturedScreen)
@@ -384,6 +402,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
       "Redraw",
       "Pin",
       "Ocr",
+      "Translate",
       "Save",
       "Cancel",
       "Copy",
@@ -590,15 +609,19 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     _startPointPx = GetCursorPositionPx(e);
     _startPoint = CreateOverlayPointFromScreenPixel(_startPointPx);
     _isSelecting = true;
+    _hasDraggedSelection = false;
 
     OverlayHint.Visibility = Visibility.Collapsed;
-    SelectionRect.Visibility = Visibility.Visible;
     ToolbarContainer.Visibility = Visibility.Collapsed;
 
-    Canvas.SetLeft(SelectionRect, _startPoint.X);
-    Canvas.SetTop(SelectionRect, _startPoint.Y);
-    SelectionRect.Width = 0;
-    SelectionRect.Height = 0;
+    if (_hoveredWindowRectPx is null)
+    {
+      SelectionRect.Visibility = Visibility.Visible;
+      Canvas.SetLeft(SelectionRect, _startPoint.X);
+      Canvas.SetTop(SelectionRect, _startPoint.Y);
+      SelectionRect.Width = 0;
+      SelectionRect.Height = 0;
+    }
 
     CaptureMouse();
   }
@@ -695,11 +718,35 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
     if (!_isSelecting)
     {
-      UpdateSelectionAdjustmentCursor(e.GetPosition(SelectionCanvas));
+      if (_isEditMode)
+      {
+        UpdateSelectionAdjustmentCursor(e.GetPosition(SelectionCanvas));
+      }
+      else
+      {
+        var hoverPx = GetCursorPositionPx(e);
+        UpdateHoveredWindowHighlight(hoverPx);
+        UpdateCursorLoupe(e.GetPosition(SelectionCanvas), hoverPx);
+      }
+
       return;
     }
 
     var currentPointPx = GetCursorPositionPx(e);
+    if (!_hasDraggedSelection)
+    {
+      if (Math.Abs(currentPointPx.X - _startPointPx.X) < WindowClickDragThresholdPx &&
+          Math.Abs(currentPointPx.Y - _startPointPx.Y) < WindowClickDragThresholdPx)
+      {
+        UpdateCursorLoupe(e.GetPosition(SelectionCanvas), currentPointPx);
+        return;
+      }
+
+      _hasDraggedSelection = true;
+      _hoveredWindowRectPx = null;
+      SelectionRect.Visibility = Visibility.Visible;
+    }
+
     var selectionBounds = CreateSelectionBoundsFromCursorPixels(_startPointPx, currentPointPx);
     var x = selectionBounds.X;
     var y = selectionBounds.Y;
@@ -719,6 +766,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
     Canvas.SetLeft(SizeIndicator, x);
     Canvas.SetTop(SizeIndicator, y > 30 ? y - 28 : y + 8);
+    UpdateCursorLoupe(e.GetPosition(SelectionCanvas), currentPointPx);
   }
 
   private void OnMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -764,22 +812,40 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     ReleaseMouseCapture();
 
     var currentPointPx = GetCursorPositionPx(e);
-    var selectionBounds = CreateSelectionBoundsFromCursorPixels(_startPointPx, currentPointPx);
-    var x = selectionBounds.X;
-    var y = selectionBounds.Y;
-    var width = selectionBounds.Width;
-    var height = selectionBounds.Height;
+    Rect selectionBounds;
+    WinRect resolvedRegion;
 
-    if (width < 10 || height < 10)
+    if (!_hasDraggedSelection && _hoveredWindowRectPx is { Width: >= 10, Height: >= 10 } hoveredWindow)
     {
-      SelectionRect.Visibility = Visibility.Collapsed;
-      OverlayHint.Visibility = Visibility.Visible;
-      SizeIndicator.Visibility = Visibility.Collapsed;
-      UpdateDarkOverlay(null);
-      return;
+      selectionBounds = CreateSelectionBoundsFromScreenPixels(
+        new DrawingPoint(hoveredWindow.Left, hoveredWindow.Top),
+        new DrawingPoint(hoveredWindow.Right, hoveredWindow.Bottom),
+        _metrics.VirtualScreenPx,
+        _metrics.DpiScaleX,
+        _metrics.DpiScaleY);
+      resolvedRegion = hoveredWindow;
+      _hoveredWindowRectPx = null;
+    }
+    else
+    {
+      selectionBounds = CreateSelectionBoundsFromCursorPixels(_startPointPx, currentPointPx);
+      var width = selectionBounds.Width;
+      var height = selectionBounds.Height;
+
+      if (width < 10 || height < 10)
+      {
+        SelectionRect.Visibility = Visibility.Collapsed;
+        OverlayHint.Visibility = Visibility.Visible;
+        SizeIndicator.Visibility = Visibility.Collapsed;
+        UpdateDarkOverlay(null);
+        return;
+      }
+
+      resolvedRegion = CreatePixelSelectionRegion(selectionBounds);
     }
 
-    _selectedRegion = CreatePixelSelectionRegion(selectionBounds);
+    HideCursorLoupe();
+    _selectedRegion = resolvedRegion;
     if (_lookupResult is not null)
     {
       AddLookupSelection(selectionBounds, _selectedRegion);
@@ -1387,6 +1453,22 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
       return;
     }
 
+    if (!_isEditMode && _hasSampledColor && e.Key == Key.C &&
+        Keyboard.Modifiers is ModifierKeys.None or ModifierKeys.Shift)
+    {
+      e.Handled = true;
+      CopySampledColor(asRgb: Keyboard.Modifiers == ModifierKeys.Shift);
+      return;
+    }
+
+    if (_isEditMode && e.Key == Key.T && Keyboard.Modifiers == ModifierKeys.None &&
+        _selectedRegion.Width > 0 && _onTranslateImageRequested is not null)
+    {
+      e.Handled = true;
+      TranslateSelectionAndClose();
+      return;
+    }
+
     if (ShouldTriggerOcrShortcut(e.Key, Keyboard.Modifiers, _selectedRegion.Width > 0))
     {
       e.Handled = true;
@@ -1550,6 +1632,239 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     }
 
     TriggerOcrAndShowPanel();
+  }
+
+  private void BtnTranslate_Click(object sender, RoutedEventArgs e)
+  {
+    TranslateSelectionAndClose();
+  }
+
+  private void TranslateSelectionAndClose()
+  {
+    if (_isClosingAction || _isClosed || _onTranslateImageRequested is null)
+    {
+      return;
+    }
+
+    CommitTextAnnotation();
+    var output = GetCurrentOutputImage();
+    if (output is null)
+    {
+      return;
+    }
+
+    var region = _selectedRegion;
+    _isClosingAction = true;
+    _onTranslateImageRequested(output, region);
+    Close();
+  }
+
+  internal static string FormatColorHex(WpfColor color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+
+  internal static string FormatColorRgb(WpfColor color) => $"RGB({color.R}, {color.G}, {color.B})";
+
+  internal static WpfPoint CalculateLoupePosition(WpfPoint cursorDip, WpfSize loupeSizeDip, WpfSize overlaySizeDip)
+  {
+    const double offset = 18;
+    const double margin = 8;
+
+    var x = cursorDip.X + offset;
+    if (x + loupeSizeDip.Width + margin > overlaySizeDip.Width)
+    {
+      x = cursorDip.X - loupeSizeDip.Width - offset;
+    }
+
+    var y = cursorDip.Y + offset;
+    if (y + loupeSizeDip.Height + margin > overlaySizeDip.Height)
+    {
+      y = cursorDip.Y - loupeSizeDip.Height - offset;
+    }
+
+    return new WpfPoint(
+      Math.Clamp(x, margin, Math.Max(margin, overlaySizeDip.Width - loupeSizeDip.Width - margin)),
+      Math.Clamp(y, margin, Math.Max(margin, overlaySizeDip.Height - loupeSizeDip.Height - margin)));
+  }
+
+  internal static bool TrySampleLoupe(
+    BitmapSource source,
+    DrawingPoint originPx,
+    DrawingPoint cursorPx,
+    int gridSize,
+    byte[] dstBgra,
+    out WpfColor centerColor)
+  {
+    centerColor = Colors.Black;
+    if (source is null || gridSize <= 0 || source.PixelWidth <= 0 || source.PixelHeight <= 0)
+    {
+      return false;
+    }
+
+    var expectedBytes = gridSize * gridSize * 4;
+    if (dstBgra.Length < expectedBytes)
+    {
+      return false;
+    }
+
+    Array.Clear(dstBgra, 0, expectedBytes);
+    for (var i = 3; i < expectedBytes; i += 4)
+    {
+      dstBgra[i] = 255;
+    }
+
+    var half = gridSize / 2;
+    var localCenterX = cursorPx.X - originPx.X;
+    var localCenterY = cursorPx.Y - originPx.Y;
+    var srcStartX = localCenterX - half;
+    var srcStartY = localCenterY - half;
+
+    var copyLeft = Math.Max(0, srcStartX);
+    var copyTop = Math.Max(0, srcStartY);
+    var copyRight = Math.Min(source.PixelWidth, srcStartX + gridSize);
+    var copyBottom = Math.Min(source.PixelHeight, srcStartY + gridSize);
+    if (copyRight <= copyLeft || copyBottom <= copyTop)
+    {
+      return false;
+    }
+
+    var copyW = copyRight - copyLeft;
+    var copyH = copyBottom - copyTop;
+    var formatted = source.Format == PixelFormats.Bgr32 || source.Format == PixelFormats.Bgra32
+      ? source
+      : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+
+    var patchStride = copyW * 4;
+    var patch = new byte[patchStride * copyH];
+    formatted.CopyPixels(new Int32Rect(copyLeft, copyTop, copyW, copyH), patch, patchStride, 0);
+
+    var dstOffsetX = copyLeft - srcStartX;
+    var dstOffsetY = copyTop - srcStartY;
+    var dstStride = gridSize * 4;
+    for (var row = 0; row < copyH; row++)
+    {
+      Buffer.BlockCopy(
+        patch,
+        row * patchStride,
+        dstBgra,
+        ((dstOffsetY + row) * dstStride) + (dstOffsetX * 4),
+        patchStride);
+    }
+
+    var centerIdx = ((half * gridSize) + half) * 4;
+    centerColor = WpfColor.FromRgb(dstBgra[centerIdx + 2], dstBgra[centerIdx + 1], dstBgra[centerIdx]);
+    return true;
+  }
+
+  private void UpdateHoveredWindowHighlight(DrawingPoint cursorPx)
+  {
+    if (_detectedWindowRects.Count == 0 || _lookupResult is not null)
+    {
+      return;
+    }
+
+    var hit = WindowBoundsDetector.HitTestWindow(_detectedWindowRects, cursorPx);
+    if (hit == _hoveredWindowRectPx)
+    {
+      return;
+    }
+
+    _hoveredWindowRectPx = hit;
+    if (hit is { Width: >= 10, Height: >= 10 } windowRect)
+    {
+      var bounds = CreateSelectionBoundsFromScreenPixels(
+        new DrawingPoint(windowRect.Left, windowRect.Top),
+        new DrawingPoint(windowRect.Right, windowRect.Bottom),
+        _metrics.VirtualScreenPx,
+        _metrics.DpiScaleX,
+        _metrics.DpiScaleY);
+      Canvas.SetLeft(SelectionRect, bounds.X);
+      Canvas.SetTop(SelectionRect, bounds.Y);
+      SelectionRect.Width = bounds.Width;
+      SelectionRect.Height = bounds.Height;
+      SelectionRect.Visibility = Visibility.Visible;
+      UpdateDarkOverlay(bounds);
+
+      SizeText.Text = $"{windowRect.Width} x {windowRect.Height}";
+      SizeIndicator.Visibility = Visibility.Visible;
+      Canvas.SetLeft(SizeIndicator, bounds.X);
+      Canvas.SetTop(SizeIndicator, bounds.Y > 30 ? bounds.Y - 28 : bounds.Y + 8);
+    }
+    else
+    {
+      SelectionRect.Visibility = Visibility.Collapsed;
+      SizeIndicator.Visibility = Visibility.Collapsed;
+      UpdateDarkOverlay(null);
+    }
+  }
+
+  private void UpdateCursorLoupe(WpfPoint cursorDip, DrawingPoint cursorPx)
+  {
+    if (_capturedScreen is null || _isEditMode || _isClosed)
+    {
+      HideCursorLoupe();
+      return;
+    }
+
+    if (!TrySampleLoupe(_capturedScreen, _metrics.VirtualScreenPx.Location, cursorPx, LoupeGridSize, _loupePixelBuffer, out var centerColor))
+    {
+      HideCursorLoupe();
+      return;
+    }
+
+    _loupeBitmap ??= new WriteableBitmap(LoupeGridSize, LoupeGridSize, 96, 96, PixelFormats.Bgr32, null);
+    _loupeBitmap.WritePixels(new Int32Rect(0, 0, LoupeGridSize, LoupeGridSize), _loupePixelBuffer, LoupeGridSize * 4, 0);
+    if (!ReferenceEquals(LoupeImage.Source, _loupeBitmap))
+    {
+      LoupeImage.Source = _loupeBitmap;
+    }
+
+    _lastSampledColor = centerColor;
+    _hasSampledColor = true;
+    _loupeSwatchBrush.Color = centerColor;
+    if (!ReferenceEquals(LoupeColorSwatch.Background, _loupeSwatchBrush))
+    {
+      LoupeColorSwatch.Background = _loupeSwatchBrush;
+    }
+    LoupeHexText.Text = FormatColorHex(centerColor);
+    LoupeCoordText.Text = $"{cursorPx.X}, {cursorPx.Y} · {centerColor.R},{centerColor.G},{centerColor.B}";
+
+    var loupeW = CursorLoupePanel.ActualWidth > 0 ? CursorLoupePanel.ActualWidth : CursorLoupePanel.Width;
+    var loupeH = CursorLoupePanel.ActualHeight > 0 ? CursorLoupePanel.ActualHeight : 186;
+    var overlayW = ActualWidth > 0 ? ActualWidth : Width;
+    var overlayH = ActualHeight > 0 ? ActualHeight : Height;
+    var pos = CalculateLoupePosition(cursorDip, new WpfSize(loupeW, loupeH), new WpfSize(overlayW, overlayH));
+    Canvas.SetLeft(CursorLoupePanel, pos.X);
+    Canvas.SetTop(CursorLoupePanel, pos.Y);
+    CursorLoupePanel.Visibility = Visibility.Visible;
+  }
+
+  private void HideCursorLoupe()
+  {
+    CursorLoupePanel.Visibility = Visibility.Collapsed;
+    _hasSampledColor = false;
+  }
+
+  private void CopySampledColor(bool asRgb)
+  {
+    var formatted = asRgb ? FormatColorRgb(_lastSampledColor) : FormatColorHex(_lastSampledColor);
+    _ = CopyTextBestEffortAsync(formatted);
+    ShowStatus(string.Format(
+      LocalizationService.GetString("Screenshot_Status_ColorCopied", "Copied color {0}"),
+      formatted));
+  }
+
+  private static async Task CopyTextBestEffortAsync(string text)
+  {
+    try
+    {
+      if (!await ClipboardThread.TrySetTextAsync(text))
+      {
+        WpfClipboard.SetText(text);
+      }
+    }
+    catch
+    {
+      // Clipboard may be transiently locked.
+    }
   }
 
   private void BtnOcrReExtract_Click(object sender, RoutedEventArgs e)
@@ -2446,6 +2761,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
 
   private void EnterEditMode(Rect selectionBounds)
   {
+    HideCursorLoupe();
     ApplyEditModeState(CreateEditModeState(_selectedRegion, selectionBounds));
     _selectedImage = null;
     _manualToolbarPosition = null;
@@ -3094,6 +3410,9 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   private void ResetSelection()
   {
     _isSelecting = false;
+    _hasDraggedSelection = false;
+    _hoveredWindowRectPx = null;
+    HideCursorLoupe();
     _isDraggingToolbar = false;
     _manualToolbarPosition = null;
     _manualOcrPanelPosition = null;

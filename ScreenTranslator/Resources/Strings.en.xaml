@@ -514,4 +514,17 @@ Paste history preview</sys:String>
   <sys:String x:Key="Lookup_History">History</sys:String>
   <sys:String x:Key="Lookup_HistoryTitle">Recent lookups</sys:String>
   <sys:String x:Key="Lookup_HistoryImagesLabel">{0} screenshots</sys:String>
+
+  <sys:String x:Key="TrayMenu_PinClipboard">Pin from Clipboard</sys:String>
+  <sys:String x:Key="TrayMenu_RestoreClickThrough">Restore Click-Through Pins ({0})</sys:String>
+  <sys:String x:Key="Tray_Status_ClipboardNoImage">No image in clipboard to pin.</sys:String>
+  <sys:String x:Key="Tray_Status_ClickThroughRestored">Restored {0} click-through pin(s).</sys:String>
+  <sys:String x:Key="PinMenu_ClickThrough">Click-Through Mode</sys:String>
+  <sys:String x:Key="PinStatus_ClickThroughOn">Click-through enabled (use hotkey or tray to restore)</sys:String>
+  <sys:String x:Key="PinStatus_ClickThroughOff">Click-through disabled</sys:String>
+  <sys:String x:Key="Settings_HotkeyPinClickThrough">Pin Click-Through Hotkey</sys:String>
+  <sys:String x:Key="Msg_PinClickThroughHotkeyApplyFailed">Failed to apply pin click-through hotkey: {0}</sys:String>
+  <sys:String x:Key="Screenshot_Tooltip_Translate">Translate Selection</sys:String>
+  <sys:String x:Key="Screenshot_Loupe_Hint">Press C to copy color</sys:String>
+  <sys:String x:Key="Screenshot_Status_ColorCopied">Copied color {0}</sys:String>
 </ResourceDictionary>

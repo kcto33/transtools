@@ -1109,6 +1109,17 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="210" />
                   </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Style="{StaticResource FieldLabel}" Text="{DynamicResource Settings_HotkeyPinClickThrough}" />
+                  <TextBox Grid.Column="1" x:Name="PinClickThroughHotkeyText" Style="{StaticResource HotkeyInput}" ToolTip="{DynamicResource Settings_HotkeyTip}" />
+                </Grid>
+
+                <Border Style="{StaticResource HairlineDivider}" Margin="0,4,0,10" />
+
+                <Grid Margin="0,0,0,10">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="210" />
+                  </Grid.ColumnDefinitions>
                   <TextBlock Grid.Column="0" Style="{StaticResource FieldLabel}" Text="{DynamicResource Settings_HotkeyFloatingNote}" />
                   <TextBox Grid.Column="1" x:Name="FloatingNoteHotkeyText" Style="{StaticResource HotkeyInput}" ToolTip="{DynamicResource Settings_HotkeyTip}" />
                 </Grid>

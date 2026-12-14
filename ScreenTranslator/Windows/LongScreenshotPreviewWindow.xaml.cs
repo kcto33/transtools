@@ -67,6 +67,14 @@ public sealed partial class LongScreenshotPreviewWindow : Window
     NativeMethods.SetWindowDisplayAffinity(hwnd, NativeMethods.WDA_EXCLUDEFROMCAPTURE);
   }
 
+  protected override void OnClosed(EventArgs e)
+  {
+    StitchedImage.Source = null;
+    MarkerCanvas.Children.Clear();
+    _lastMarkers = [];
+    base.OnClosed(e);
+  }
+
   public bool PositionNearSelection(WinRect captureRegion, double dpiScaleX, double dpiScaleY)
   {
     const double gapDip = 10;

@@ -35,6 +35,7 @@ internal static class NativeMethods
   internal const int IDC_HAND = 32649;
 
   internal const uint SWP_NOACTIVATE = 0x0010;
+  internal const uint SWP_FRAMECHANGED = 0x0020;
   internal const uint SWP_NOSIZE = 0x0001;
   internal const uint SWP_NOMOVE = 0x0002;
   internal const uint SWP_NOZORDER = 0x0004;
@@ -253,9 +254,28 @@ internal static class NativeMethods
   internal const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
 
   // Windows 11 (build 22000+): DWM caption color & corner preference.
+  internal const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+  internal const int DWMWA_CLOAKED = 14;
   internal const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
   internal const int DWMWCP_DONOTROUND = 1;
   internal const int DWMWA_CAPTION_COLOR = 35;
+
+  internal delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+  [DllImport("user32.dll", SetLastError = true)]
+  internal static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+  [DllImport("user32.dll")]
+  internal static extern bool IsIconic(IntPtr hWnd);
+
+  [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  internal static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
+
+  [DllImport("dwmapi.dll")]
+  internal static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
+
+  [DllImport("dwmapi.dll")]
+  internal static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
 
   [DllImport("user32.dll", SetLastError = true)]
   internal static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);

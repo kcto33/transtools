@@ -24,6 +24,7 @@ public sealed class SelectionFlowController
   private readonly Action? _resumeHotkeys;
   private readonly Func<string, string?>? _applyLookupHotkey;
   private readonly Func<string, string?>? _applyLookupVoiceHotkey;
+  private readonly Func<string, string?>? _applyPinClickThroughHotkey;
   private readonly LookupLatencyTracker? _lookupLatency;
   private readonly AppUpdateService? _updates;
 
@@ -64,7 +65,8 @@ public sealed class SelectionFlowController
     Func<string, string?>? applyLookupHotkey,
     Func<string, string?>? applyLookupVoiceHotkey,
     LookupLatencyTracker? lookupLatency,
-    AppUpdateService? updates = null)
+    AppUpdateService? updates = null,
+    Func<string, string?>? applyPinClickThroughHotkey = null)
     : this(
       settings,
       new TranslationService(settings),
@@ -80,6 +82,7 @@ public sealed class SelectionFlowController
   {
     _applyLookupHotkey = applyLookupHotkey;
     _applyLookupVoiceHotkey = applyLookupVoiceHotkey;
+    _applyPinClickThroughHotkey = applyPinClickThroughHotkey;
     _lookupLatency = lookupLatency;
     _updates = updates;
   }
@@ -226,7 +229,7 @@ public sealed class SelectionFlowController
           _settingsWindow = new SettingsWindow(
             _settings, _applyHotkey, _applyPasteHistoryHotkey, _applyScreenshotHotkey, _applyFloatingNoteHotkey,
             _updateClipboardHistoryMaxItems, _suspendHotkeys, _resumeHotkeys, _applyLookupHotkey, _applyLookupVoiceHotkey,
-            _lookupLatency);
+            _lookupLatency, _applyPinClickThroughHotkey);
           if (_updates is not null)
             _settingsWindow.AttachUpdates(_updates);
           _settingsWindow.Closed += (_, _) => _settingsWindow = null;

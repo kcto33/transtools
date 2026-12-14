@@ -205,6 +205,7 @@ public sealed class GifRecordingSessionCoordinator : IDisposable, IScreenshotRec
     _controlWindow.Close();
 
     Closed?.Invoke();
+    MemoryReclaimService.ScheduleReclaim();
   }
 
   internal static void ConfigureCaptureHooks(GifRecordingService service, Action beforeCapture, Action afterCapture)

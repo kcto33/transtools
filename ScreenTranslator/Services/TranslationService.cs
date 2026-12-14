@@ -10,6 +10,7 @@ public sealed class TranslationService
   private const int MaxBatchChars = 1500;
   private readonly SettingsService _settings;
   private readonly Func<ITranslationProvider>? _providerFactory;
+  private readonly TranslationResultCache _cache = new();
   private static readonly Regex CompoundWordPattern = new(
     @"(?<=[a-z])(?=[A-Z])|[_\-]+|(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[A-Za-z])",
     RegexOptions.Compiled);
@@ -73,8 +74,41 @@ public sealed class TranslationService
 
     var provider = CreateProvider();
     var normalizedText = text.Trim();
+    var cacheable = ShouldCacheProvider(provider.Id);
+    if (cacheable && _cache.TryGet(provider.Id, from, to, normalizedText, out var cachedTranslation))
+      return cachedTranslation;
+
+    string result;
     if (!LineBreakPattern.IsMatch(normalizedText))
-      return await TranslateSingleSegmentAsync(provider, normalizedText, from, to, ct);
+    {
+      result = await TranslateSingleSegmentAsync(provider, normalizedText, from, to, ct);
+    }
+    else
+    {
+      result = await TranslateMultiLineAsync(provider, normalizedText, from, to, ct);
+    }
+
+    if (cacheable && !string.IsNullOrWhiteSpace(result))
+      _cache.Set(provider.Id, from, to, normalizedText, result);
+
+    return result;
+  }
+
+  internal void ClearCache() => _cache.Clear();
+
+  internal int CacheCount => _cache.Count;
+
+  private static bool ShouldCacheProvider(string? providerId) =>
+    !string.IsNullOrWhiteSpace(providerId) &&
+    !string.Equals(providerId.Trim(), "mock", StringComparison.OrdinalIgnoreCase);
+
+  private static async Task<string> TranslateMultiLineAsync(
+    ITranslationProvider provider,
+    string normalizedText,
+    string from,
+    string to,
+    CancellationToken ct)
+  {
 
     var parts = LineBreakPattern.Split(normalizedText);
     var builder = new StringBuilder(normalizedText.Length);

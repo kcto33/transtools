@@ -136,12 +136,14 @@ public sealed class LongScreenshotSessionCoordinator : IDisposable, IScreenshotR
       _session = null;
     }
 
+    _resultImage = null;
     _selectionFrameWindow.RegionChanged -= OnSelectionRegionChanged;
     SafeClose(_selectionFrameWindow);
     SafeClose(_previewWindow);
     SafeClose(_controlWindow);
 
     Closed?.Invoke();
+    MemoryReclaimService.ScheduleReclaim();
   }
 
   private void OnSelectionRegionChanged(WinRect region)

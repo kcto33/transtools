@@ -1,9 +1,12 @@
+using System.Windows;
 using System.Windows.Media.Imaging;
 
+using ScreenTranslator.Interop;
 using ScreenTranslator.Models;
 
 using WinRect = System.Drawing.Rectangle;
 using WpfApplication = System.Windows.Application;
+using WpfClipboard = System.Windows.Clipboard;
 
 namespace ScreenTranslator.Services;
 
@@ -50,6 +53,7 @@ public sealed class ScreenshotController
   private readonly Func<AppSettings, WinRect, double, double, Action<BitmapSource, WinRect, double, double>, IScreenshotRegionSession> _gifRecordingFactory;
   private readonly Func<Task<BitmapSource?>> _overlayBackgroundCaptureAsync;
   private WinRect? _lastCapturedOverlayBoundsPx;
+  private IReadOnlyList<WinRect>? _lastCapturedWindowRects;
   private IScreenshotOverlaySessionWindow? _overlayWindow;
   private IScreenshotFreeformWindow? _freeformWindow;
   private IScreenshotRegionSession? _longScreenshotSession;
@@ -81,7 +85,9 @@ public sealed class ScreenshotController
         sharedAccess: sharedAccess,
         onOcrTranslateRequested: _onTranslateTextRequested is null ? null : (text, rect) => _onTranslateTextRequested(text, rect),
         onOcrLookupRequested: _onLookupTextRequested is null ? null : (text, rect) => _onLookupTextRequested(text, rect),
-        targetBoundsPx: _lastCapturedOverlayBoundsPx);
+        targetBoundsPx: _lastCapturedOverlayBoundsPx,
+        onTranslateImageRequested: _onTranslateImageRequested is null ? null : (img, rect) => _onTranslateImageRequested(img, rect),
+        detectedWindowRects: _lastCapturedWindowRects);
     _freeformFactory = (appSettings, onPinRequested) =>
     {
       var targetBounds = ScreenMetricsService.GetOverlayTargetBoundsPx();
@@ -294,6 +300,114 @@ public sealed class ScreenshotController
     });
   }
 
+  public int ClickThroughPinCount => _pinWindows.Count(w => w.IsClickThrough);
+
+  public int RestoreClickThroughPins()
+  {
+    var restored = 0;
+    foreach (var window in _pinWindows.ToList())
+    {
+      if (window.IsClickThrough)
+      {
+        window.SetClickThrough(false);
+        restored++;
+      }
+    }
+
+    return restored;
+  }
+
+  public (int AffectedCount, bool ClickThroughEnabled) ToggleAllPinClickThrough()
+  {
+    if (_pinWindows.Count == 0)
+    {
+      return (0, false);
+    }
+
+    var shouldEnable = !ShouldRestoreOnGlobalToggle(_pinWindows.Select(w => w.IsClickThrough));
+    var affected = 0;
+    foreach (var window in _pinWindows.ToList())
+    {
+      if (window.IsClickThrough != shouldEnable)
+      {
+        window.SetClickThrough(shouldEnable);
+        affected++;
+      }
+    }
+
+    return (affected, shouldEnable);
+  }
+
+  internal static bool ShouldRestoreOnGlobalToggle(IEnumerable<bool> pinClickThroughStates)
+  {
+    return pinClickThroughStates.Any(isClickThrough => isClickThrough);
+  }
+
+  public bool PinFromClipboard()
+  {
+    BitmapSource? clipboardImage = null;
+    try
+    {
+      if (WpfClipboard.ContainsImage())
+      {
+        clipboardImage = WpfClipboard.GetImage();
+      }
+    }
+    catch
+    {
+      return false;
+    }
+
+    if (clipboardImage is null || clipboardImage.PixelWidth <= 0 || clipboardImage.PixelHeight <= 0)
+    {
+      return false;
+    }
+
+    var detached = CreateDetachedBitmapCopy(clipboardImage);
+    var cursorPx = NativeMethods.GetCursorPos(out var pt)
+      ? new System.Drawing.Point(pt.X, pt.Y)
+      : System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea.Location ?? new System.Drawing.Point(100, 100);
+    var work = System.Windows.Forms.Screen.FromPoint(cursorPx).WorkingArea;
+    var region = CalculateClipboardPinRegion(detached.PixelWidth, detached.PixelHeight, cursorPx, work);
+    var dpi = ScreenMetricsService.GetDpiScaleForBounds(region);
+    OnPinRequested(detached, region, dpi.DpiScaleX, dpi.DpiScaleY);
+    return true;
+  }
+
+  internal static WinRect CalculateClipboardPinRegion(
+    int pixelWidth,
+    int pixelHeight,
+    System.Drawing.Point cursorPx,
+    WinRect workAreaPx)
+  {
+    var width = Math.Max(1, pixelWidth);
+    var height = Math.Max(1, pixelHeight);
+    var maxX = Math.Max(workAreaPx.Left, workAreaPx.Right - Math.Min(width, workAreaPx.Width));
+    var maxY = Math.Max(workAreaPx.Top, workAreaPx.Bottom - Math.Min(height, workAreaPx.Height));
+    var x = Math.Clamp(cursorPx.X - (width / 2), workAreaPx.Left, maxX);
+    var y = Math.Clamp(cursorPx.Y - (height / 2), workAreaPx.Top, maxY);
+    return new WinRect(x, y, width, height);
+  }
+
+  internal static BitmapSource CreateDetachedBitmapCopy(BitmapSource source)
+  {
+    var bytesPerPixel = Math.Max(1, (source.Format.BitsPerPixel + 7) / 8);
+    var stride = checked(source.PixelWidth * bytesPerPixel);
+    var pixels = new byte[checked(stride * source.PixelHeight)];
+    source.CopyPixels(pixels, stride, 0);
+    var detached = BitmapSource.Create(
+      source.PixelWidth,
+      source.PixelHeight,
+      source.DpiX > 0 ? source.DpiX : 96.0,
+      source.DpiY > 0 ? source.DpiY : 96.0,
+      source.Format,
+      source.Palette,
+      pixels,
+      stride);
+    detached.Freeze();
+    return detached;
+  }
+
   /// <summary>
   /// Close all pin windows.
   /// </summary>
@@ -420,6 +534,7 @@ public sealed class ScreenshotController
   {
     var targetBounds = ScreenMetricsService.GetOverlayTargetBoundsPx();
     _lastCapturedOverlayBoundsPx = targetBounds;
+    _lastCapturedWindowRects = WindowBoundsDetector.CaptureVisibleWindowRects(targetBounds);
     return Task.Run(() => (BitmapSource?)CaptureOverlayBackground(targetBounds));
   }
 

@@ -588,6 +588,7 @@ public sealed class ScreenshotOverlayWindowTests
         "Redraw",
         "Pin",
         "Ocr",
+        "Translate",
         "Save",
         "Cancel",
         "Copy",

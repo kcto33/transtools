@@ -10,6 +10,7 @@ public sealed class AppSettings
   public string Hotkey { get; set; } = "Ctrl+Alt+T";
   public string PasteHistoryHotkey { get; set; } = "Ctrl+Shift+V";
   public string ScreenshotHotkey { get; set; } = "Ctrl+Alt+S";
+  public string PinClickThroughHotkey { get; set; } = "Ctrl+Alt+P";
   public string FloatingNoteHotkey { get; set; } = "Ctrl+Alt+N";
   public int ClipboardHistoryMaxItems { get; set; } = 3;
   public bool AutoStart { get; set; } = false;

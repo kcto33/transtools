@@ -392,6 +392,10 @@
               <Path Width="15" Height="15" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                     Data="M 2.5,5.5 V 3 H 5 M 11,3 H 13.5 V 5.5 M 13.5,10.5 V 13 H 11 M 5,13 H 2.5 V 10.5 M 5.5,6.5 H 10.5 M 5.5,9.5 H 8.8" />
             </Button>
+            <Button x:Name="BtnTranslate" Style="{StaticResource ToolbarButton}" Click="BtnTranslate_Click" ToolTip="{DynamicResource Screenshot_Tooltip_Translate}">
+              <Path Width="15" Height="15" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                    Data="M 2.5,4 H 9.5 M 6,2.5 V 4 M 8.3,4 C 7.6,7.2 5.6,9.5 3,10.8 M 4.4,6.4 C 5.4,8.1 7.1,9.7 9,10.8 M 9.5,13 L 11.7,7.5 L 14,13 M 10.3,11.2 H 13.2" />
+            </Button>
             <Button x:Name="BtnSave" Style="{StaticResource ToolbarButton}" Click="BtnSave_Click" ToolTip="{DynamicResource Screenshot_Tooltip_Save}">
               <Path Width="15" Height="15" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                     Data="M 3,12.5 H 13 M 8,2.5 V 9.8 M 5.2,7.2 L 8,10 L 10.8,7.2" />
@@ -689,6 +693,78 @@
             </StackPanel>
           </Grid>
         </Grid>
+      </Border>
+
+      <!-- Live Cursor Magnifier Loupe & Color Picker (0 steady-state memory, 11x11 reusable buffer) -->
+      <Border x:Name="CursorLoupePanel"
+              Width="136"
+              Background="#EE14161B"
+              BorderBrush="#38FFFFFF"
+              BorderThickness="1"
+              CornerRadius="8"
+              Padding="6"
+              IsHitTestVisible="False"
+              Visibility="Collapsed">
+        <StackPanel>
+          <Border Width="121"
+                  Height="121"
+                  BorderBrush="#44FFFFFF"
+                  BorderThickness="1"
+                  CornerRadius="4"
+                  ClipToBounds="True"
+                  Background="#FF0B0D11">
+            <Grid>
+              <Image x:Name="LoupeImage"
+                     Stretch="Fill"
+                     SnapsToDevicePixels="True"
+                     RenderOptions.BitmapScalingMode="NearestNeighbor" />
+              <Rectangle Height="1"
+                         VerticalAlignment="Center"
+                         Fill="#6638BDF8"
+                         IsHitTestVisible="False" />
+              <Rectangle Width="1"
+                         HorizontalAlignment="Center"
+                         Fill="#6638BDF8"
+                         IsHitTestVisible="False" />
+              <Rectangle Width="11"
+                         Height="11"
+                         HorizontalAlignment="Center"
+                         VerticalAlignment="Center"
+                         Stroke="#FF38BDF8"
+                         StrokeThickness="1.5"
+                         Fill="Transparent"
+                         IsHitTestVisible="False" />
+            </Grid>
+          </Border>
+          <StackPanel Orientation="Horizontal" Margin="0,5,0,0" VerticalAlignment="Center">
+            <Border x:Name="LoupeColorSwatch"
+                    Width="12"
+                    Height="12"
+                    CornerRadius="3"
+                    BorderBrush="#88FFFFFF"
+                    BorderThickness="1"
+                    Background="#FF000000"
+                    Margin="0,0,6,0"
+                    VerticalAlignment="Center" />
+            <TextBlock x:Name="LoupeHexText"
+                       Text="#000000"
+                       Foreground="#FFF3F4F6"
+                       FontFamily="Consolas"
+                       FontSize="11.5"
+                       FontWeight="SemiBold"
+                       VerticalAlignment="Center" />
+          </StackPanel>
+          <TextBlock x:Name="LoupeCoordText"
+                     Text="0, 0"
+                     Foreground="#FF94A3B8"
+                     FontFamily="Consolas"
+                     FontSize="10.5"
+                     Margin="0,2,0,0" />
+          <TextBlock Text="{DynamicResource Screenshot_Loupe_Hint}"
+                     Foreground="#FF64748B"
+                     FontSize="10"
+                     Margin="0,1,0,0" />
+        </StackPanel>
       </Border>
 
       <Border x:Name="StatusBadge"
