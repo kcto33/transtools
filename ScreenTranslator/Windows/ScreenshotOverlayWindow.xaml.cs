@@ -94,6 +94,10 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   private readonly Action<string, WinRect>? _onOcrTranslateRequested;
   private readonly Action<string, WinRect>? _onOcrLookupRequested;
   private readonly List<WpfPoint> _annotationPoints = [];
+  private readonly OverlayWindowPresenter _presenter = new();
+  private readonly RectangleGeometry _darkOverlayFullRect = new();
+  private readonly RectangleGeometry _darkOverlayCutoutRect = new();
+  private readonly GeometryGroup _darkOverlaySingleSelectionGeometry;
 
   private WpfPoint _startPoint;
   private DrawingPoint _startPointPx;
@@ -176,16 +180,22 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     _onOcrLookupRequested = onOcrLookupRequested;
     _capturedScreen = initialCapturedScreen;
     _explicitTargetBoundsPx = targetBoundsPx;
+    _darkOverlaySingleSelectionGeometry = new GeometryGroup
+    {
+      FillRule = FillRule.EvenOdd,
+      Children =
+      {
+        _darkOverlayFullRect,
+        _darkOverlayCutoutRect,
+      },
+    };
 
     InitializeComponent();
 
     BtnLongScreenshot.IsEnabled = _onLongScreenshotRequested is not null;
     BtnGif.IsEnabled = _onGifRecordingRequested is not null;
 
-    if (_capturedScreen is not null)
-    {
-      BackgroundImage.Source = _capturedScreen;
-    }
+    PrepareInitialLayoutBeforeShow();
 
     Loaded += OnLoaded;
     MouseLeftButtonDown += OnMouseLeftButtonDown;
@@ -200,16 +210,11 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   protected override void OnSourceInitialized(EventArgs e)
   {
     base.OnSourceInitialized(e);
-    var hwnd = new WindowInteropHelper(this).Handle;
-    if (hwnd != IntPtr.Zero)
-    {
-      var cornerPreference = NativeMethods.DWMWCP_DONOTROUND;
-      _ = NativeMethods.DwmSetWindowAttribute(
-        hwnd,
-        NativeMethods.DWMWA_WINDOW_CORNER_PREFERENCE,
-        ref cornerPreference,
-        sizeof(int));
-    }
+    var targetBoundsPx = ResolveOverlayTargetBoundsPx();
+    _presenter.Attach(this, targetBoundsPx, cloakOnAttach: true);
+    ApplyOverlayLayout(_capturedScreen);
+    PositionOverlayHintOnCursorMonitor();
+    UpdateDarkOverlay(null);
   }
 
   private void OnLoaded(object sender, RoutedEventArgs e)
@@ -225,6 +230,21 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     {
       _ = BeginCaptureAllScreensAsync();
     }
+  }
+
+  protected override void OnContentRendered(EventArgs e)
+  {
+    base.OnContentRendered(e);
+    if (!ShouldBeginBackgroundCapture(_capturedScreen))
+    {
+      _presenter.ScheduleRevealAfterFirstFrame();
+    }
+  }
+
+  protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+  {
+    _presenter.CloakForHideOrClose();
+    base.OnClosing(e);
   }
 
   private void PositionOverlayHintOnCursorMonitor()
@@ -255,6 +275,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
   protected override void OnClosed(EventArgs e)
   {
     _isClosed = true;
+    _presenter.Dispose();
     _ocrCts?.Cancel();
     _ocrCts?.Dispose();
     _ocrCts = null;
@@ -286,6 +307,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
         if (ShouldHideOverlayDuringBackgroundCapture(_isClosed, IsVisible))
         {
           hiddenForCapture = true;
+          _presenter.CloakForHideOrClose();
           Hide();
         }
       });
@@ -293,24 +315,24 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
       bitmap = await Task.Run(CaptureAllScreensBitmapSource);
       await Dispatcher.InvokeAsync(() =>
       {
+        if (ShouldAssignCapturedBackground(_isClosed, bitmap))
+        {
+          _capturedScreen = bitmap;
+          ApplyOverlayLayout(_capturedScreen);
+          RefreshOverlayDarkening();
+          if (_isEditMode)
+          {
+            RefreshSelectedImagePreview();
+          }
+        }
+
         if (ShouldRestoreOverlayAfterBackgroundCapture(hiddenForCapture, _isClosed))
         {
           Show();
           Cursor = WpfCursors.Cross;
         }
 
-        if (!ShouldAssignCapturedBackground(_isClosed, bitmap))
-        {
-          return;
-        }
-
-        _capturedScreen = bitmap;
-        ApplyOverlayLayout(_capturedScreen);
-        RefreshOverlayDarkening();
-        if (_isEditMode)
-        {
-          RefreshSelectedImagePreview();
-        }
+        _presenter.ScheduleRevealAfterFirstFrame();
       });
     }
     catch
@@ -323,6 +345,8 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
           Show();
           Cursor = WpfCursors.Cross;
         }
+
+        _presenter.ScheduleRevealAfterFirstFrame();
       });
     }
   }
@@ -592,6 +616,7 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     _isSelecting = true;
 
     OverlayHint.Visibility = Visibility.Collapsed;
+    CaptureEdgeRing.Visibility = Visibility.Collapsed;
     SelectionRect.Visibility = Visibility.Visible;
     ToolbarContainer.Visibility = Visibility.Collapsed;
 
@@ -1176,6 +1201,13 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     return new DpiScale(safeX, safeY);
   }
 
+  private void PrepareInitialLayoutBeforeShow()
+  {
+    ApplyOverlayLayout(_capturedScreen);
+    PositionOverlayHintOnCursorMonitor();
+    UpdateDarkOverlay(null);
+  }
+
   private void ApplyOverlayLayout(BitmapSource? capturedScreen, DpiScale? explicitDpi = null)
   {
     if (_isSyncingOverlayBounds || _isClosed)
@@ -1187,11 +1219,13 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     try
     {
       _virtualScreenPx = ResolveOverlayTargetBoundsPx();
-      if (IsVisible)
+      var hasHandle = new WindowInteropHelper(this).Handle != IntPtr.Zero;
+      if (hasHandle)
       {
         // Position the native window at exact physical target pixel bounds first so
-        // Windows resolves the true window DPI on mixed-DPI multi-monitor configurations.
-        ScreenMetricsService.PositionWindowAtPixelBounds(this, _virtualScreenPx);
+        // Windows resolves the true window DPI on mixed-DPI multi-monitor configurations
+        // without accidentally showing a hidden/pre-warmed handle.
+        ScreenMetricsService.PositionWindowAtPixelBounds(this, _virtualScreenPx, showWindow: IsVisible);
       }
 
       var dpi = explicitDpi ?? GetActiveOverlayDpiScale(_virtualScreenPx);
@@ -1200,9 +1234,9 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
       Width = _metrics.OverlayBoundsDip.Width;
       Height = _metrics.OverlayBoundsDip.Height;
 
-      if (IsVisible)
+      if (hasHandle)
       {
-        ScreenMetricsService.PositionWindowAtPixelBounds(this, _virtualScreenPx);
+        ScreenMetricsService.PositionWindowAtPixelBounds(this, _virtualScreenPx, showWindow: IsVisible);
       }
       else
       {
@@ -1458,25 +1492,65 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     e.Handled = true;
   }
 
+  internal static Rect CalculateClampedCutoutRect(Rect overlayBounds, Rect? selection)
+  {
+    if (!selection.HasValue || selection.Value.Width <= 0 || selection.Value.Height <= 0 || overlayBounds.IsEmpty)
+    {
+      return Rect.Empty;
+    }
+
+    var clipped = Rect.Intersect(overlayBounds, selection.Value);
+    return clipped.IsEmpty || clipped.Width <= 0 || clipped.Height <= 0 ? Rect.Empty : clipped;
+  }
+
+  internal static bool ShouldShowDarkOverlay(int lookupSelectionCount, Rect cutout)
+  {
+    return lookupSelectionCount > 0 || (!cutout.IsEmpty && cutout.Width > 0 && cutout.Height > 0);
+  }
+
+  internal static bool ShouldShowCaptureEdgeRing(bool isSelecting, bool isEditMode, int lookupSelectionCount)
+  {
+    return !isSelecting && !isEditMode && lookupSelectionCount == 0;
+  }
+
   private void UpdateDarkOverlay(Rect? selection)
   {
     var overlayWidth = double.IsFinite(Width) && Width > 0 ? Width : _metrics.OverlayBoundsDip.Width;
     var overlayHeight = double.IsFinite(Height) && Height > 0 ? Height : _metrics.OverlayBoundsDip.Height;
-    var fullRect = new RectangleGeometry(new Rect(0, 0, overlayWidth, overlayHeight));
+    var fullBounds = new Rect(0, 0, Math.Max(0, overlayWidth), Math.Max(0, overlayHeight));
+
+    CaptureEdgeRing.Visibility = ShouldShowCaptureEdgeRing(_isSelecting, _isEditMode, _lookupSelections.Count)
+      ? Visibility.Visible
+      : Visibility.Collapsed;
 
     if (_lookupSelections.Count > 0)
     {
+      var fullRect = new RectangleGeometry(fullBounds);
       DarkOverlay.Data = new CombinedGeometry(GeometryCombineMode.Exclude, fullRect, GetLookupSelectionGeometry(selection));
+      DarkOverlay.Visibility = Visibility.Visible;
+      return;
     }
-    else if (selection.HasValue && selection.Value.Width > 0 && selection.Value.Height > 0)
+
+    var cutout = CalculateClampedCutoutRect(fullBounds, selection);
+    if (!ShouldShowDarkOverlay(0, cutout))
     {
-      var selectionRect = new RectangleGeometry(selection.Value);
-      DarkOverlay.Data = new CombinedGeometry(GeometryCombineMode.Exclude, fullRect, selectionRect);
+      // Keep the screen completely un-dimmed before a selection is dragged (QQ-style transparent entry).
+      _darkOverlayFullRect.Rect = Rect.Empty;
+      _darkOverlayCutoutRect.Rect = Rect.Empty;
+      DarkOverlay.Visibility = Visibility.Collapsed;
+      return;
     }
-    else
+
+    // Zero-allocation EvenOdd cutout: avoids per-MouseMove CombinedGeometry CPU boolean clipping
+    // and fractional-DPI tile seams.
+    _darkOverlayFullRect.Rect = fullBounds;
+    _darkOverlayCutoutRect.Rect = cutout;
+    if (!ReferenceEquals(DarkOverlay.Data, _darkOverlaySingleSelectionGeometry))
     {
-      DarkOverlay.Data = fullRect;
+      DarkOverlay.Data = _darkOverlaySingleSelectionGeometry;
     }
+
+    DarkOverlay.Visibility = Visibility.Visible;
   }
 
   private void ApplyBackgroundImage(BitmapSource? capturedScreen)
@@ -3058,8 +3132,22 @@ public sealed partial class ScreenshotOverlayWindow : Window, IScreenshotOverlay
     CancelTextAnnotation();
   }
 
+  internal static bool ShouldRenderSelectedImagePreview(ScreenshotAnnotationSession? session)
+  {
+    return session is not null && session.Operations.Count > 0;
+  }
+
   private void RefreshSelectedImagePreview()
   {
+    // When no annotations exist, BackgroundImage underneath the transparent EditSurface
+    // already displays the exact pixels — avoid megabyte pixel-copy crops while dragging/resizing.
+    if (!ShouldRenderSelectedImagePreview(_annotationSession))
+    {
+      _selectedImage = null;
+      SelectedImagePreview.Source = null;
+      return;
+    }
+
     _selectedImage = CropSelection();
     SelectedImagePreview.Source = _selectedImage is null
       ? null

@@ -20,6 +20,7 @@ internal static class NativeMethods
   internal const int WM_SYSKEYDOWN = 0x0104;
   internal const int WM_SYSKEYUP = 0x0105;
   internal const int WM_CLIPBOARDUPDATE = 0x031D;
+  internal const int WM_ERASEBKGND = 0x0014;
   internal const int VK_LBUTTON = 0x01;
   internal const int VK_RBUTTON = 0x02;
 
@@ -252,7 +253,9 @@ internal static class NativeMethods
   // Windows 10 2004+ (build 19041): excludes window from screen capture.
   internal const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
 
-  // Windows 11 (build 22000+): DWM caption color & corner preference.
+  // Windows 11 (build 22000+): DWM transitions, cloaking, caption color & corner preference.
+  internal const int DWMWA_TRANSITIONS_FORCEDISABLED = 3;
+  internal const int DWMWA_CLOAK = 13;
   internal const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
   internal const int DWMWCP_DONOTROUND = 1;
   internal const int DWMWA_CAPTION_COLOR = 35;
@@ -262,6 +265,9 @@ internal static class NativeMethods
 
   [DllImport("dwmapi.dll")]
   internal static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+  [DllImport("dwmapi.dll")]
+  internal static extern int DwmFlush();
 
   internal delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
 

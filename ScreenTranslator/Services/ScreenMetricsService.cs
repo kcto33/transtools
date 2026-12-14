@@ -107,12 +107,18 @@ internal static class ScreenMetricsService
     return new DpiScale(GetSafeScale(fallbackScaleX, 1.0), GetSafeScale(fallbackScaleY, 1.0));
   }
 
-  internal static void PositionWindowAtPixelBounds(Window window, Rectangle boundsPx)
+  internal static void PositionWindowAtPixelBounds(Window window, Rectangle boundsPx, bool showWindow = true)
   {
     var hwnd = new WindowInteropHelper(window).Handle;
     if (hwnd == IntPtr.Zero || boundsPx.Width <= 0 || boundsPx.Height <= 0)
     {
       return;
+    }
+
+    var flags = NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE;
+    if (showWindow)
+    {
+      flags |= NativeMethods.SWP_SHOWWINDOW;
     }
 
     NativeMethods.SetWindowPos(
@@ -122,7 +128,7 @@ internal static class ScreenMetricsService
       boundsPx.Top,
       boundsPx.Width,
       boundsPx.Height,
-      NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
+      flags);
   }
 
   private static double GetSafeScale(double scale, double fallback)
