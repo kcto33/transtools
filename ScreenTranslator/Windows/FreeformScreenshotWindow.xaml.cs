@@ -55,6 +55,7 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
 
   private readonly List<WpfPoint> _pathPoints = new();
   private readonly List<WpfPoint> _annotationPoints = new();
+  private readonly OverlayWindowPresenter _presenter = new();
   private bool _isDrawing;
   private bool _isEditMode;
   private bool _isAnnotating;
@@ -114,10 +115,8 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
     _explicitTargetBoundsPx = targetBoundsPx;
     InitializeComponent();
 
-    if (_capturedScreen is not null)
-    {
-      BackgroundImage.Source = _capturedScreen;
-    }
+    ApplyOverlayLayout();
+    UpdateDarkOverlay(null);
 
     Loaded += OnLoaded;
     MouseLeftButtonDown += OnMouseLeftButtonDown;
@@ -137,16 +136,10 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
   protected override void OnSourceInitialized(EventArgs e)
   {
     base.OnSourceInitialized(e);
-    var hwnd = new WindowInteropHelper(this).Handle;
-    if (hwnd != IntPtr.Zero)
-    {
-      var cornerPreference = NativeMethods.DWMWCP_DONOTROUND;
-      _ = NativeMethods.DwmSetWindowAttribute(
-        hwnd,
-        NativeMethods.DWMWA_WINDOW_CORNER_PREFERENCE,
-        ref cornerPreference,
-        sizeof(int));
-    }
+    var targetBoundsPx = ResolveOverlayTargetBoundsPx();
+    _presenter.Attach(this, targetBoundsPx, cloakOnAttach: true);
+    ApplyOverlayLayout();
+    UpdateDarkOverlay(null);
   }
 
   private void OnLoaded(object sender, RoutedEventArgs e)
@@ -158,6 +151,7 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
       if (IsVisible)
       {
         hiddenForCapture = true;
+        _presenter.CloakForHideOrClose();
         Hide();
       }
 
@@ -169,6 +163,8 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
       {
         if (hiddenForCapture && !_isClosed)
         {
+          ApplyOverlayLayout();
+          UpdateDarkOverlay(null);
           Show();
         }
       }
@@ -179,6 +175,18 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
 
     Focus();
     Cursor = WpfCursors.Pen;
+  }
+
+  protected override void OnContentRendered(EventArgs e)
+  {
+    base.OnContentRendered(e);
+    _presenter.ScheduleRevealAfterFirstFrame();
+  }
+
+  protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+  {
+    _presenter.CloakForHideOrClose();
+    base.OnClosing(e);
   }
 
   protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
@@ -196,6 +204,7 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
   protected override void OnClosed(EventArgs e)
   {
     _isClosed = true;
+    _presenter.Dispose();
     _ocrCts?.Cancel();
     _ocrCts?.Dispose();
     _ocrCts = null;
@@ -236,9 +245,10 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
     try
     {
       _virtualScreenPx = ResolveOverlayTargetBoundsPx();
-      if (IsVisible)
+      var hasHandle = new WindowInteropHelper(this).Handle != IntPtr.Zero;
+      if (hasHandle)
       {
-        ScreenMetricsService.PositionWindowAtPixelBounds(this, _virtualScreenPx);
+        ScreenMetricsService.PositionWindowAtPixelBounds(this, _virtualScreenPx, showWindow: IsVisible);
       }
 
       var dpi = explicitDpi ?? GetActiveOverlayDpiScale(_virtualScreenPx);
@@ -249,9 +259,9 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
       Width = boundsDip.Width;
       Height = boundsDip.Height;
 
-      if (IsVisible)
+      if (hasHandle)
       {
-        ScreenMetricsService.PositionWindowAtPixelBounds(this, _virtualScreenPx);
+        ScreenMetricsService.PositionWindowAtPixelBounds(this, _virtualScreenPx, showWindow: IsVisible);
       }
       else
       {
@@ -417,6 +427,7 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
     _pathPoints.Add(point);
 
     HintBorder.Visibility = Visibility.Collapsed;
+    CaptureEdgeRing.Visibility = Visibility.Collapsed;
     CaptureMouse();
 
     UpdateFreeformPath();
@@ -562,6 +573,7 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
       _pathPoints.Clear();
       UpdateFreeformPath();
       HintBorder.Visibility = Visibility.Visible;
+      CaptureEdgeRing.Visibility = Visibility.Visible;
       return;
     }
 
@@ -736,16 +748,18 @@ public sealed partial class FreeformScreenshotWindow : Window, IScreenshotFreefo
 
   private void UpdateDarkOverlay(PathGeometry? selection)
   {
-    var fullRect = new RectangleGeometry(new Rect(0, 0, Width, Height));
+    if (selection is null)
+    {
+      DarkOverlay.Data = null;
+      DarkOverlay.Visibility = Visibility.Collapsed;
+      CaptureEdgeRing.Visibility = _isDrawing ? Visibility.Collapsed : Visibility.Visible;
+      return;
+    }
 
-    if (selection != null)
-    {
-      DarkOverlay.Data = new CombinedGeometry(GeometryCombineMode.Exclude, fullRect, selection);
-    }
-    else
-    {
-      DarkOverlay.Data = fullRect;
-    }
+    var fullRect = new RectangleGeometry(new Rect(0, 0, Width, Height));
+    DarkOverlay.Data = new CombinedGeometry(GeometryCombineMode.Exclude, fullRect, selection);
+    DarkOverlay.Visibility = Visibility.Visible;
+    CaptureEdgeRing.Visibility = Visibility.Collapsed;
   }
 
   private void ShowToolbar()

@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="{DynamicResource TrayMenu_Screenshot}"
         WindowStyle="None"
+        WindowStartupLocation="Manual"
         Background="Black"
         Topmost="True"
         ShowInTaskbar="False"
@@ -192,8 +193,18 @@
            Stretch="Fill" />
 
     <Canvas x:Name="OverlayCanvas">
-      <Path x:Name="DarkOverlay" Fill="#66000000" />
+      <Path x:Name="DarkOverlay" Fill="#38000000" Visibility="Collapsed" />
     </Canvas>
+
+    <Border x:Name="CaptureEdgeRing"
+            BorderBrush="#E600B7FF"
+            BorderThickness="3"
+            IsHitTestVisible="False"
+            SnapsToDevicePixels="True">
+      <Border BorderBrush="#5538BDF8"
+              BorderThickness="2"
+              IsHitTestVisible="False" />
+    </Border>
 
     <Canvas x:Name="SelectionCanvas">
       <Border x:Name="OverlayHint"

@@ -205,7 +205,7 @@ public sealed class ScreenshotController
       return;
     }
 
-    _overlayWindow?.Close();
+    CloseOverlayWindowAndFlush();
 
     _freeformWindow = _freeformFactory(_settings, OnPinRequested);
     _freeformWindow.Closed += (_, _) =>
@@ -231,7 +231,7 @@ public sealed class ScreenshotController
       return;
     }
 
-    _overlayWindow?.Close();
+    CloseOverlayWindowAndFlush();
 
     _longScreenshotSession = _longScreenshotFactory(
       _settings,
@@ -263,7 +263,7 @@ public sealed class ScreenshotController
       return;
     }
 
-    _overlayWindow?.Close();
+    CloseOverlayWindowAndFlush();
 
     _gifRecordingSession = _gifRecordingFactory(
       _settings,
@@ -413,7 +413,7 @@ public sealed class ScreenshotController
   /// </summary>
   public void CloseAllPinWindows()
   {
-    _overlayWindow?.Close();
+    CloseOverlayWindowAndFlush();
     _freeformWindow?.Close();
     _longScreenshotSession?.Dispose();
     _longScreenshotSession = null;
@@ -516,6 +516,24 @@ public sealed class ScreenshotController
     {
       _overlayStartTask = null;
       UpdateRecordingScreenshotInteraction();
+    }
+  }
+
+  private void CloseOverlayWindowAndFlush()
+  {
+    if (_overlayWindow is null)
+    {
+      return;
+    }
+
+    _overlayWindow.Close();
+    try
+    {
+      _ = NativeMethods.DwmFlush();
+    }
+    catch
+    {
+      // Best-effort sync so the cloaked overlay is gone from DWM before the next capture begins.
     }
   }
 
