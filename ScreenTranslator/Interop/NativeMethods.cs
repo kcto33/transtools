@@ -43,6 +43,8 @@ internal static class NativeMethods
   internal const uint SWP_SHOWWINDOW = 0x0040;
 
   internal const int SM_SWAPBUTTON = 23;
+  internal const int SM_CXSMICON = 49;
+  internal const int SM_CYSMICON = 50;
   internal const int SM_XVIRTUALSCREEN = 76;
   internal const int SM_YVIRTUALSCREEN = 77;
   internal const int SM_CXVIRTUALSCREEN = 78;
@@ -94,6 +96,9 @@ internal static class NativeMethods
 
   [DllImport("user32.dll", SetLastError = true)]
   internal static extern bool GetIconInfo(IntPtr hIcon, out ICONINFO piconinfo);
+
+  [DllImport("user32.dll", SetLastError = true)]
+  internal static extern bool DestroyIcon(IntPtr hIcon);
 
   [DllImport("user32.dll")]
   internal static extern bool SetCursorPos(int X, int Y);

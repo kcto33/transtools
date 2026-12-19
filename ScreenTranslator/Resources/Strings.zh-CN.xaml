@@ -527,4 +527,23 @@ Paste history preview</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Translate">翻译选区文字</sys:String>
   <sys:String x:Key="Screenshot_Loupe_Hint">按 C 复制色值</sys:String>
   <sys:String x:Key="Screenshot_Status_ColorCopied">已复制色值 {0}</sys:String>
+
+  <sys:String x:Key="ProxyTray_Status_Checking">正在检测代理…</sys:String>
+  <sys:String x:Key="ProxyTray_Status_Healthy">代理正常</sys:String>
+  <sys:String x:Key="ProxyTray_Status_HealthyNoIp">代理正常(无IP)</sys:String>
+  <sys:String x:Key="ProxyTray_Status_Direct">疑似直连</sys:String>
+  <sys:String x:Key="ProxyTray_Status_DirectIpRule">IP走直连</sys:String>
+  <sys:String x:Key="ProxyTray_Status_RegionMismatch">地区变动</sys:String>
+  <sys:String x:Key="ProxyTray_Status_Unreachable">代理异常</sys:String>
+  <sys:String x:Key="ProxyTray_RefreshNow">立即刷新</sys:String>
+  <sys:String x:Key="ProxyTray_CopyIp">复制出口 IP</sys:String>
+  <sys:String x:Key="ProxyTray_CopyIpWithValue">复制出口 IP ({0})</sys:String>
+  <sys:String x:Key="Settings_Section_ProxyStatus">代理出口托盘图标</sys:String>
+  <sys:String x:Key="Settings_ProxyStatus_Enable">在任务栏托盘显示独立国旗状态图标</sys:String>
+  <sys:String x:Key="Settings_ProxyStatus_RefreshInterval">自动刷新间隔</sys:String>
+  <sys:String x:Key="Settings_ProxyStatus_Interval_Manual">仅手动 / 网络切换时</sys:String>
+  <sys:String x:Key="Settings_ProxyStatus_Interval_Seconds">每 {0} 秒</sys:String>
+  <sys:String x:Key="Settings_ProxyStatus_RefreshOnNetworkChange">网络或代理切换时自动刷新</sys:String>
+  <sys:String x:Key="Settings_ProxyStatus_ExpectedCountries">期望地区（可选）</sys:String>
+  <sys:String x:Key="Settings_ProxyStatus_ExpectedCountriesHint">填写两位国家/地区码（如 JP 或 US, JP），切到列表外地区时角标变橙；留空则非 CN 均视为正常。不弹通知。</sys:String>
 </ResourceDictionary>

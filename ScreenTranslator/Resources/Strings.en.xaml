@@ -527,4 +527,23 @@ Paste history preview</sys:String>
   <sys:String x:Key="Screenshot_Tooltip_Translate">Translate Selection</sys:String>
   <sys:String x:Key="Screenshot_Loupe_Hint">Press C to copy color</sys:String>
   <sys:String x:Key="Screenshot_Status_ColorCopied">Copied color {0}</sys:String>
+
+  <sys:String x:Key="ProxyTray_Status_Checking">Checking proxy…</sys:String>
+  <sys:String x:Key="ProxyTray_Status_Healthy">Proxy OK</sys:String>
+  <sys:String x:Key="ProxyTray_Status_HealthyNoIp">Proxy OK (No IP)</sys:String>
+  <sys:String x:Key="ProxyTray_Status_Direct">Direct / Proxy Off</sys:String>
+  <sys:String x:Key="ProxyTray_Status_DirectIpRule">IP Direct</sys:String>
+  <sys:String x:Key="ProxyTray_Status_RegionMismatch">Region Changed</sys:String>
+  <sys:String x:Key="ProxyTray_Status_Unreachable">Proxy Error</sys:String>
+  <sys:String x:Key="ProxyTray_RefreshNow">Refresh now</sys:String>
+  <sys:String x:Key="ProxyTray_CopyIp">Copy exit IP</sys:String>
+  <sys:String x:Key="ProxyTray_CopyIpWithValue">Copy exit IP ({0})</sys:String>
+  <sys:String x:Key="Settings_Section_ProxyStatus">Proxy Exit Tray Icon</sys:String>
+  <sys:String x:Key="Settings_ProxyStatus_Enable">Show standalone country flag status icon in system tray</sys:String>
+  <sys:String x:Key="Settings_ProxyStatus_RefreshInterval">Auto-refresh interval</sys:String>
+  <sys:String x:Key="Settings_ProxyStatus_Interval_Manual">Manual / network change only</sys:String>
+  <sys:String x:Key="Settings_ProxyStatus_Interval_Seconds">Every {0}s</sys:String>
+  <sys:String x:Key="Settings_ProxyStatus_RefreshOnNetworkChange">Auto-refresh when network or proxy changes</sys:String>
+  <sys:String x:Key="Settings_ProxyStatus_ExpectedCountries">Expected regions (optional)</sys:String>
+  <sys:String x:Key="Settings_ProxyStatus_ExpectedCountriesHint">Enter 2-letter ISO codes (e.g. JP or US, JP) to highlight region changes in amber; leave blank to treat any non-CN exit as healthy. No popup notifications.</sys:String>
 </ResourceDictionary>

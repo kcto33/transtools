@@ -991,6 +991,39 @@
 
             <Border Style="{StaticResource CardBorder}">
               <StackPanel>
+                <TextBlock Style="{StaticResource SectionHeader}" Text="{DynamicResource Settings_Section_ProxyStatus}" />
+                <CheckBox x:Name="ProxyStatusEnabledCheck"
+                          Style="{StaticResource ToggleSwitchCheckBox}"
+                          Content="{DynamicResource Settings_ProxyStatus_Enable}"
+                          Margin="0,0,0,12" />
+                <Grid Margin="0,0,0,12">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="140" />
+                    <ColumnDefinition Width="*" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Style="{StaticResource FieldLabel}" Text="{DynamicResource Settings_ProxyStatus_RefreshInterval}" />
+                  <ComboBox Grid.Column="1" x:Name="ProxyStatusIntervalCombo" Width="220" HorizontalAlignment="Left" />
+                </Grid>
+                <CheckBox x:Name="ProxyStatusNetworkChangeCheck"
+                          Style="{StaticResource ToggleSwitchCheckBox}"
+                          Content="{DynamicResource Settings_ProxyStatus_RefreshOnNetworkChange}"
+                          Margin="0,0,0,12" />
+                <Grid Margin="0,0,0,6">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="140" />
+                    <ColumnDefinition Width="*" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Style="{StaticResource FieldLabel}" Text="{DynamicResource Settings_ProxyStatus_ExpectedCountries}" />
+                  <TextBox Grid.Column="1" x:Name="ProxyStatusExpectedCountriesText" Width="220" HorizontalAlignment="Left" />
+                </Grid>
+                <TextBlock Style="{StaticResource HintText}"
+                           Text="{DynamicResource Settings_ProxyStatus_ExpectedCountriesHint}"
+                           Margin="140,0,0,0" />
+              </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardBorder}">
+              <StackPanel>
                 <TextBlock Style="{StaticResource SectionHeader}" Text="{DynamicResource Settings_Section_UILanguage}" />
                 <Grid Margin="0,0,0,8">
                   <Grid.ColumnDefinitions>

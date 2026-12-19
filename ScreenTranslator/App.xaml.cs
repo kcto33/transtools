@@ -17,6 +17,7 @@ public partial class App : System.Windows.Application
   private readonly CancellationTokenSource _startupWarmupCts = new();
   private Services.SettingsService? _settings;
   private Services.TrayService? _tray;
+  private Services.ProxyStatusTrayService? _proxyStatusTray;
   private Services.HotkeyService? _hotkeys;
   private SelectedTextPrefetchService? _selectedTextPrefetch;
   private Services.SelectionFlowController? _flow;
@@ -61,7 +62,8 @@ public partial class App : System.Windows.Application
       hotkey => ApplyHotkey(hotkey, LookupHotkeyId),
       hotkey => ApplyHotkey(hotkey, LookupVoiceHotkeyId),
       _lookupLatency, _updates,
-      hotkey => ApplyHotkey(hotkey, PinClickThroughHotkeyId));
+      hotkey => ApplyHotkey(hotkey, PinClickThroughHotkeyId),
+      ApplyProxyStatusSettings);
 
     _tray = new Services.TrayService(_settings);
     _lookup = new LookupController(_settings, _clipboardHistory, _screenshotController, _tray.ShowStatus, _lookupLatency);
@@ -121,6 +123,10 @@ public partial class App : System.Windows.Application
     _tray.SetHotkeysEnabled(true);
     _tray.Initialize();
 
+    _proxyStatusTray = new Services.ProxyStatusTrayService(Dispatcher, _settings.Settings.ProxyStatus);
+    _proxyStatusTray.ShowSettingsRequested += (_, _) => _flow.ShowSettings();
+    _proxyStatusTray.Start();
+
     _hotkeys = new Services.HotkeyService();
     _hotkeys.HotkeyPressedById += async (_, id) =>
     {
@@ -167,6 +173,7 @@ public partial class App : System.Windows.Application
     _lookup?.Dispose();
     _selectedTextPrefetch?.Dispose();
     _hotkeys?.Dispose();
+    _proxyStatusTray?.Dispose();
     _tray?.Dispose();
     _pasteHistory?.Dispose();
     _clipboardHistory?.Dispose();
@@ -311,6 +318,11 @@ public partial class App : System.Windows.Application
   private void UpdateClipboardHistoryMaxItems(int maxItems)
   {
     _clipboardHistory?.UpdateMaxItems(maxItems);
+  }
+
+  private void ApplyProxyStatusSettings(ProxyStatusSettings settings)
+  {
+    _proxyStatusTray?.ApplySettings(settings);
   }
 
   private void SuspendHotkeys()

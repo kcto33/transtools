@@ -45,6 +45,7 @@ public partial class SettingsWindow : Window
   private readonly Func<string, string?>? _applyLookupVoiceHotkey;
   private readonly LookupLatencyTracker _lookupLatency;
   private readonly Action<int>? _updateClipboardHistoryMaxItems;
+  private readonly Action<ProxyStatusSettings>? _applyProxyStatusSettings;
   private readonly Action? _suspendHotkeys;
   private readonly Action? _resumeHotkeys;
   private bool _clearKeyRequested;
@@ -140,7 +141,8 @@ public partial class SettingsWindow : Window
     Func<string, string?>? applyLookupHotkey,
     Func<string, string?>? applyLookupVoiceHotkey,
     LookupLatencyTracker? lookupLatency,
-    Func<string, string?>? applyPinClickThroughHotkey = null)
+    Func<string, string?>? applyPinClickThroughHotkey = null,
+    Action<ProxyStatusSettings>? applyProxyStatusSettings = null)
   {
     InitializeComponent();
     TrySetWindowIcon();
@@ -155,11 +157,13 @@ public partial class SettingsWindow : Window
     _applyLookupVoiceHotkey = applyLookupVoiceHotkey;
     _lookupLatency = lookupLatency ?? LookupLatencyTracker.ForSettingsPath(settings.SettingsPath);
     _updateClipboardHistoryMaxItems = updateClipboardHistoryMaxItems;
+    _applyProxyStatusSettings = applyProxyStatusSettings;
     _suspendHotkeys = suspendHotkeys;
     _resumeHotkeys = resumeHotkeys;
     VersionTextBlock.Text = $"Version {GetDisplayVersion()}";
 
     InitializeUILanguageControls();
+    InitializeProxyStatusControls();
     InitializeProviderControls();
     InitializeLanguageControls();
     InitializeBubbleControls();
@@ -247,6 +251,38 @@ public partial class SettingsWindow : Window
     LanguageCombo.ItemsSource = LocalizationService.SupportedLanguages;
     LanguageCombo.DisplayMemberPath = nameof(LanguageInfo.DisplayName);
     LanguageCombo.SelectedValuePath = nameof(LanguageInfo.Code);
+  }
+
+  private void InitializeProxyStatusControls()
+  {
+    ProxyStatusIntervalCombo.DisplayMemberPath = nameof(ProxyIntervalChoice.Label);
+    ProxyStatusIntervalCombo.SelectedValuePath = nameof(ProxyIntervalChoice.Seconds);
+    ProxyStatusEnabledCheck.Checked += (_, _) => UpdateProxyStatusControlState();
+    ProxyStatusEnabledCheck.Unchecked += (_, _) => UpdateProxyStatusControlState();
+  }
+
+  private void PopulateProxyStatusIntervals(int currentSeconds)
+  {
+    var presets = new List<int> { 0, 15, 30, 60, 120, 300 };
+    if (!presets.Contains(currentSeconds))
+    {
+      presets.Add(currentSeconds);
+      presets.Sort();
+    }
+
+    var manualLabel = LocalizationService.GetString("Settings_ProxyStatus_Interval_Manual", "Manual / network change only");
+    var secondsFormat = LocalizationService.GetString("Settings_ProxyStatus_Interval_Seconds", "Every {0}s");
+    ProxyStatusIntervalCombo.ItemsSource = presets
+      .Select(seconds => new ProxyIntervalChoice(seconds, seconds == 0 ? manualLabel : string.Format(secondsFormat, seconds)))
+      .ToList();
+  }
+
+  private void UpdateProxyStatusControlState()
+  {
+    var enabled = ProxyStatusEnabledCheck.IsChecked == true;
+    ProxyStatusIntervalCombo.IsEnabled = enabled;
+    ProxyStatusNetworkChangeCheck.IsEnabled = enabled;
+    ProxyStatusExpectedCountriesText.IsEnabled = enabled;
   }
 
   private void InitializeProviderControls()
@@ -716,6 +752,15 @@ public partial class SettingsWindow : Window
   {
     // General settings
     AutoStartCheck.IsChecked = _autoStart.IsEnabled();
+    _settings.Settings.ProxyStatus ??= new ProxyStatusSettings();
+    var proxyStatus = _settings.Settings.ProxyStatus;
+    var normalizedInterval = ProxyStatusSettings.NormalizeRefreshIntervalSeconds(proxyStatus.RefreshIntervalSeconds);
+    PopulateProxyStatusIntervals(normalizedInterval);
+    ProxyStatusEnabledCheck.IsChecked = proxyStatus.Enabled;
+    ProxyStatusIntervalCombo.SelectedValue = normalizedInterval;
+    ProxyStatusNetworkChangeCheck.IsChecked = proxyStatus.RefreshOnNetworkChange;
+    ProxyStatusExpectedCountriesText.Text = ProxyStatusSettings.NormalizeExpectedCountries(proxyStatus.ExpectedCountries);
+    UpdateProxyStatusControlState();
     HotkeyText.Text = string.IsNullOrWhiteSpace(_settings.Settings.Hotkey) ? "Ctrl+Alt+T" : _settings.Settings.Hotkey;
     PasteHistoryHotkeyText.Text = string.IsNullOrWhiteSpace(_settings.Settings.PasteHistoryHotkey)
       ? "Ctrl+Shift+V"
@@ -1173,6 +1218,17 @@ public partial class SettingsWindow : Window
     _settings.Settings.DefaultFrom = (FromLangCombo.SelectedValue as string) ?? "auto";
     _settings.Settings.DefaultTo = (ToLangCombo.SelectedValue as string) ?? "zh-Hans";
 
+    // Save proxy status tray settings
+    _settings.Settings.ProxyStatus ??= new ProxyStatusSettings();
+    _settings.Settings.ProxyStatus.Enabled = ProxyStatusEnabledCheck.IsChecked == true;
+    _settings.Settings.ProxyStatus.RefreshIntervalSeconds = ProxyStatusSettings.NormalizeRefreshIntervalSeconds(
+      ProxyStatusIntervalCombo.SelectedValue is int selectedSeconds
+        ? selectedSeconds
+        : ProxyStatusSettings.DefaultRefreshIntervalSeconds);
+    _settings.Settings.ProxyStatus.RefreshOnNetworkChange = ProxyStatusNetworkChangeCheck.IsChecked == true;
+    _settings.Settings.ProxyStatus.ExpectedCountries = ProxyStatusSettings.NormalizeExpectedCountries(ProxyStatusExpectedCountriesText.Text);
+    ProxyStatusExpectedCountriesText.Text = _settings.Settings.ProxyStatus.ExpectedCountries;
+
     // Save UI language
     var oldLanguage = _settings.Settings.Language;
     _settings.Settings.Language = (LanguageCombo.SelectedValue as string) ?? "";
@@ -1195,6 +1251,7 @@ public partial class SettingsWindow : Window
     _settings.Settings.LongScreenshot.NoChangeConsecutiveCount = Math.Clamp((int)LongNoChangeCountSlider.Value, 2, 10);
 
     _updateClipboardHistoryMaxItems?.Invoke((int)ClipboardHistorySlider.Value);
+    _applyProxyStatusSettings?.Invoke(_settings.Settings.ProxyStatus.Clone());
 
     // Handle auto start
     try
@@ -1428,6 +1485,7 @@ public partial class SettingsWindow : Window
   private sealed record ProviderChoice(string Id, string Name);
   private sealed record DomainChoice(string Id, string Name);
   private sealed record LanguageChoice(string Id, string Name);
+  private sealed record ProxyIntervalChoice(int Seconds, string Label);
 }
 
 

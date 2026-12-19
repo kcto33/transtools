@@ -59,6 +59,7 @@ public sealed class SettingsService
       Settings.FloatingNotes ??= new();
       Settings.Lookup ??= new();
       Settings.SharedAccess ??= new();
+      Settings.ProxyStatus ??= new();
       ReserveLookupHotkeys();
     }
     catch
